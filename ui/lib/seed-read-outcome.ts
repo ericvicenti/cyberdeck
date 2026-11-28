@@ -29,6 +29,7 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
       case "agent": return selected.key === "agent" && selected.agentId === outcome.agentId;
       case "session": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId;
       case "workflow-error": return (selected.key === "agent-session" && selected.sessionId === outcome.owner || selected.key === "agent-run" && selected.runId === outcome.owner) && selected.workflowError === outcome.path;
+      case "session-runs": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId && selected.panel === "runs" && String(selected.runPage || 1) === outcome.path;
       case "session-attachment": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId && selected.panel === "attachment" && JSON.stringify([selected.eventId, selected.attachmentId]) === outcome.path;
       case "session-history": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId &&
         JSON.stringify([selected.panel === "tool" ? selected.toolId : selected.eventId, selected.panel === "tool", selected.expandedDetails, selected.expandedThinking, selected.expandedHandoffs]) === outcome.path;
@@ -88,7 +89,7 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
   let title: string | undefined = route.key === "agents" || route.key === "agent-server" ? "Loading sessions · Seed" : undefined;
   const memory = get("memory-file"), agent = get("agent"), session = get("session"), run = get("run"), event = get("session-event");
   const list = get("session-list"), selection = get("memory-selection"), trigger = get("trigger");
-  const workflow = get("workflow-error");
+  const workflow = get("workflow-error"), runHistory = get("session-runs");
   const history = get("session-history"), attachment = get("session-attachment");
   const tool = get("session-tool"), globalList = get("global-session-list"), thinking = get("session-thinking"), context = get("session-context");
   const children = results?.host === host ? Object.values(results.values).filter((value): value is Outcome => !!value && value.kind === "child-session-list" && owns(route, value)) : [];
@@ -134,6 +135,9 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
     else title = seedAgentTitle(route, agent.name, trigger?.name);
   } else if (session && route.key === "agent-session") {
     title = session.error ? failure(session.error, "Session")
+      : route.panel === "runs" ? runHistory?.error ? failure(runHistory.error, "Run history")
+        : !runHistory || runHistory.pending ? "Loading run history · Seed"
+        : `Run history · Page ${route.runPage || 1} · ${session.name || route.sessionId} · Seed`
       : history?.error ? failure(history.error, "Transcript")
       : history?.pending ? "Loading earlier transcript entries · Seed"
       : event?.pending ? "Loading earlier message · Seed"

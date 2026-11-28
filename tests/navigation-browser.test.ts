@@ -59,6 +59,11 @@ const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"1
       const dir = u.searchParams.get("path") || "/home/test";
       if (dir === "/slow") await new Promise<void>(r => deferred.set("files", r));
       if (dir === "/missing") return Response.json({error:"Directory not found"},{status:404});
+      if (dir.startsWith("/tree-fixture") || dir === "/") {
+        const children: Record<string,string[]> = { "/": ["tree-fixture"], "/tree-fixture": ["Library", "Other"], "/tree-fixture/Library": ["Summer"] };
+        return Response.json({ path:dir, parent:dir === "/" ? null : "/", home:"/tree-fixture", users:{1:"test"}, groups:{1:"test"},
+          entries:[...(children[dir] || []).map(name => ({...entry(name), type:"dir"})),entry("report #1.txt"),entry("a+b.md")] });
+      }
       return Response.json({path:dir,parent:"/home",home:"/home/test",users:{1:"test"},groups:{1:"test"},entries:[entry("alpha.txt",20),entry("beta.txt",10),entry(".hidden",30)]});
     }
     if (path === "/api/fs/text") {
@@ -89,6 +94,7 @@ const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"1
     if (/^\/api\/cloud\/.*\/conversations/.test(path)) return Response.json([]);
     return Response.json({error:"Fixture endpoint unavailable"},{status:404});
   }
+  if (process.env.CYBERDECK_TEST_ASSETS) return fetch(new URL(original, process.env.CYBERDECK_TEST_ASSETS));
   const file = Bun.file(join(import.meta.dir,"../dist/ui",original === "/" ? "index.html" : original));
   return await file.exists() ? new Response(file) : new Response("Not found",{status:404});
 }, websocket: {
@@ -119,7 +125,7 @@ const hash = () => page.evaluate(() => location.hash);
 const param = (key: string) => page.evaluate(key => new URLSearchParams(location.hash.split("?")[1]).get(key), key);
 let visit = 0;
 async function go(route: string) { await page.goto(`${server.url}?visit=${++visit}#/${route}`); }
-async function title(value: string) { try { await page.waitForFunction(value => document.title === value, value); } catch (e) { throw new Error(`Expected title ${value}, got ${await page.title()}; errors=${errors.join("; ")}; hash=${await hash()}; bar=${await page.getByPlaceholder("https://").inputValue().catch(()=>"none")}; messages=${JSON.stringify(browserMessages.slice(-12))}`); } }
+async function title(value: string) { try { await page.waitForFunction(value => document.title === value, value); } catch (e) { throw new Error(`Expected title ${value}, got ${await page.title()}; errors=${errors.join("; ")}; hash=${await hash()}; bar=${await page.getByPlaceholder("https://").inputValue({timeout:100}).catch(()=>"none")}; messages=${JSON.stringify(browserMessages.slice(-12))}`); } }
 async function settle() { await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))); }
 beforeAll(async () => { browser = await chromium.launch(); });
 beforeEach(async () => {
@@ -753,4 +759,142 @@ test("storage detail loads the named peer's volume, handles unavailable and miss
   await page.getByTestId("storage-unavailable").getByText("no longer reported", { exact:false }).waitFor();
   await go("storage?node=not-paired&filesystem=tank%2Firis&mount=%2Fmissing");
   await page.getByTestId("storage-unavailable").getByText("Machine is not paired").waitFor();
+});
+
+test("Files row links restore selected names, visible actions and node through history and a fresh tab", async () => {
+  await go("files?path=/tree-fixture&node=peer-a");
+  const report = page.getByTestId("row-report #1.txt"), other = page.getByTestId("row-a+b.md");
+  await report.waitFor();
+  const initial = await page.evaluate(() => history.length);
+  await report.click();
+  await title("report #1.txt · /tree-fixture · Files · Peer A · Cyberdeck");
+  await other.click({modifiers:["ControlOrMeta"]});
+  await title("2 selected · /tree-fixture · Files · Peer A · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(initial + 2);
+  const shared = page.url(), fresh = await browser.newPage();
+  try {
+    await fresh.goto(shared); await fresh.getByTestId("status-count").filter({hasText:"4 items · 2 selected"}).waitFor();
+    expect(await fresh.getByTestId("row-report #1.txt").getAttribute("aria-pressed")).toBe("true");
+    expect(fresh.url()).toBe(shared);
+  } finally { await fresh.close(); }
+  await page.goBack(); await title("report #1.txt · /tree-fixture · Files · Peer A · Cyberdeck");
+  expect(await other.getAttribute("aria-pressed")).toBe("false");
+  await page.goForward(); await page.reload(); await page.getByTestId("status-count").filter({hasText:"4 items · 2 selected"}).waitFor();
+  await report.focus(); await page.keyboard.press("Escape"); await title("/tree-fixture · Files · Peer A · Cyberdeck");
+  await page.goBack(); await page.getByTestId("status-count").filter({hasText:"4 items · 2 selected"}).waitFor();
+  const before = mutations.length;
+  await page.keyboard.press("Delete"); await page.getByRole("heading",{name:"Delete 2 items?"}).waitFor();
+  await page.getByRole("button",{name:"Cancel",exact:true}).click(); expect(mutations.length).toBe(before);
+});
+
+test("Files missing and invalid selections cannot become action targets and canonicalize without added history", async () => {
+  await go("files?path=/tree-fixture&selected=missing&selected=missing&selected=..&selected=%2Fetc&selected=a%2Bb.md&sort=wrong&hidden=no&deep=1&node=self");
+  await title("Selection unavailable · /tree-fixture · Files · Cyberdeck");
+  const canonical = new URLSearchParams(new URL(page.url()).hash.split("?")[1]);
+  expect(canonical.getAll("selected")).toEqual(["a+b.md","missing"]);
+  expect([...canonical.keys()]).toEqual(["path","selected","selected"]);
+  const before = mutations.length;
+  await page.keyboard.press("Delete"); await page.getByRole("heading",{name:"Delete 1 item?"}).waitFor();
+  await page.getByRole("button",{name:"Cancel",exact:true}).click();
+  await page.getByRole("button",{name:"Clear unavailable selection"}).click();
+  await title("a+b.md · /tree-fixture · Files · Cyberdeck"); await page.goBack();
+  await page.getByText("1 selected item is missing or filtered out.",{exact:false}).waitFor();
+  expect(mutations.length).toBe(before);
+});
+
+test("Files tree paths restore nested branches, collapse only their descendants and keep the chosen machine", async () => {
+  await go("files?path=/tree-fixture&node=peer-b");
+  const toggle = (name:string) => page.getByTestId("file-tree").getByRole("button",{name,exact:true});
+  await toggle("Expand ~/Library").click();
+  await toggle("Expand ~/Library/Summer").click();
+  const shared = page.url(), before = await page.evaluate(() => history.length);
+  expect(await param("tree")).toBe("~/Library/Summer");
+  const fresh = await browser.newPage();
+  try { await fresh.goto(shared); await fresh.getByRole("button",{name:"Collapse ~/Library/Summer",exact:true}).waitFor(); }
+  finally { await fresh.close(); }
+  await toggle("Collapse ~/Library/Summer").click(); await toggle("Expand ~/Library/Summer").waitFor();
+  expect(await param("tree")).toBe("~/Library"); expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await page.goBack(); await toggle("Collapse ~/Library/Summer").waitFor();
+  await toggle("Collapse ~").click(); expect(await param("home-tree")).toBe("closed"); expect(await param("tree")).toBeNull();
+  await page.reload(); await toggle("Expand ~").waitFor();
+  await toggle("Expand /").click(); await toggle("Expand /tree-fixture").click();
+  await page.getByTestId("file-tree").getByText("Library",{exact:true}).click();
+  expect(await param("path")).toBe("/tree-fixture/Library"); await toggle("Collapse /tree-fixture/Library").waitFor();
+  await page.goBack(); await toggle("Expand /tree-fixture/Library").waitFor();
+  await page.getByTestId("files-node").selectOption("peer-a");
+  await toggle("Collapse ~").waitFor(); expect(await param("tree")).toBeNull(); expect(await param("home-tree")).toBeNull();
+});
+
+test("Files recursive search owns its error, retry and result selection without a history loop", async () => {
+  let attempts = 0;
+  await page.route("**/api/**/fs/search?**", route => {
+    attempts++;
+    return route.fulfill({status:attempts === 1 ? 503 : 200, json:attempts === 1 ? {error:"Search temporarily offline"} : {results:["/tree-fixture/report #1.txt"]}});
+  });
+  await go("files?path=/tree-fixture&node=peer-b&q=report&deep=1");
+  await title("Search unavailable · report · /tree-fixture · Files · Peer B · Cyberdeck");
+  await page.getByRole("alert").getByText("Search temporarily offline",{exact:false}).waitFor();
+  expect(await page.getByTestId("files-table").count()).toBe(0);
+  const link = page.url(), length = await page.evaluate(() => history.length);
+  await page.getByRole("button",{name:"Retry search"}).click(); await title("Search · report · /tree-fixture · Files · Peer B · Cyberdeck");
+  expect(page.url()).toBe(link); expect(await page.evaluate(() => history.length)).toBe(length);
+  await page.getByRole("button",{name:"/tree-fixture/report #1.txt",exact:true}).click();
+  await title("report #1.txt · /tree-fixture · Files · Peer B · Cyberdeck");
+  await page.goBack(); await page.getByText("1 result for",{exact:false}).waitFor();
+  await page.reload(); await page.getByText("1 result for",{exact:false}).waitFor();
+  expect(page.url()).toBe(link);
+});
+
+test("Files stale recursive reads cannot lock the next view and a current 401 preserves the unlock link", async () => {
+  let release!: () => void, started!: () => void;
+  const pending = new Promise<void>(resolve => { started = resolve; });
+  await page.route("**/api/fs/search?**", async route => {
+    started(); await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({status:401,json:{error:"Sign in"}}).catch(() => {});
+  });
+  await go("files?path=/tree-fixture&deep=1&q=late");
+  await pending; await title("Searching · late · /tree-fixture · Files · Cyberdeck");
+  await page.getByTestId("nav-services").click(); release(); await settle(); await title("Services · Cyberdeck");
+  await page.unroute("**/api/fs/search?**");
+  await page.route("**/api/fs/search?**", route => route.fulfill({status:401,json:{error:"Sign in"}}));
+  await go("files?deep=1&path=%2Ftree-fixture&q=denied"); await title("Locked · Cyberdeck");
+  expect(await param("q")).toBe("denied"); expect(await param("deep")).toBe("1");
+});
+
+test("Files linked tree reports its missing folder and retries a failed branch in place", async () => {
+  let status = 503;
+  await page.route("**/api/**/fs/list?**", route => {
+    const path = new URL(route.request().url()).searchParams.get("path");
+    if (path !== "/tree-fixture/Library" || status === 200) return route.continue();
+    return route.fulfill({status,json:{error:"Folder is offline"}});
+  });
+  await go("files?tree=~/Library/Missing&path=/tree-fixture&node=peer-b");
+  await title("Folder unavailable · ~/Library/Missing · Files · Peer B · Cyberdeck");
+  const tree = page.getByTestId("file-tree"), link=page.url(), length=await page.evaluate(()=>history.length);
+  await tree.getByText("Folder is offline",{exact:false}).waitFor();
+  status = 200; await tree.getByRole("button",{name:"Retry",exact:true}).click();
+  await tree.getByText("Folder not found: Missing",{exact:false}).waitFor();
+  expect(page.url()).toBe(link); expect(await page.evaluate(()=>history.length)).toBe(length);
+  await tree.getByRole("button",{name:"Remove from link",exact:true}).click();
+  await title("/tree-fixture · Files · Peer B · Cyberdeck");
+  expect(await param("tree")).toBe("~/Library"); await page.goBack();
+  await tree.getByText("Folder not found: Missing",{exact:false}).waitFor();
+});
+
+test("Files selections and search outcomes fit phone and desktop widths", async () => {
+  const shots = process.env.CYBERDECK_NAV_SHOTS;
+  for(const width of [390,1280]) for(const colorScheme of ["light","dark"] as const) {
+    await page.setViewportSize({width,height:800}); await page.emulateMedia({colorScheme});
+    for(const [state,query] of [
+      ["selection","tree=~/Library&selected=a%2Bb.md&selected=report%20%231.txt"],
+      ["missing","selected=absent"],
+      ["results","deep=1&q=report"]
+    ]) {
+      await go("files?path=/tree-fixture&"+query);
+      if(state==="results") await page.getByText("1 result for",{exact:false}).waitFor();
+      else await page.getByTestId("row-report #1.txt").waitFor();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      if(shots) await page.screenshot({path:join(shots,`files-${state}-${width}-${colorScheme}.png`),animations:"disabled"});
+    }
+  }
 });

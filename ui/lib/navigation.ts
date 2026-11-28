@@ -25,6 +25,7 @@ export function readRoute(hash = location.hash): Route {
   if (view === "applications" && params.get("app") === "steam") {
     params.set("app", "vimm"); params.set("tab", "steam");
   }
+  if (view === "files") canonicalizeFileParams(params);
   if (view === "remote") {
     const mode = params.get("mode"), node = params.get("node");
     for (const key of [...params.keys()]) params.delete(key);
@@ -33,6 +34,44 @@ export function readRoute(hash = location.hash): Route {
   }
   if (!params.get("node")) params.delete("node");
   return { view, params };
+}
+
+const fileName = (name: string) => !!name && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\0");
+
+/** Tree paths name a branch of the Home (~) or filesystem (/) sidebar. A
+ * deep link implies its ancestors, so it can restore from a single leaf. */
+export function fileTreeContains(parent: string, path: string) {
+  return parent === path || path.startsWith(parent === "/" ? "/" : parent + "/");
+}
+
+function canonicalizeFileParams(params: URLSearchParams) {
+  const selected = [...new Set(params.getAll("selected").filter(fileName))].sort();
+  const tree = [...new Set(params.getAll("tree").filter(path =>
+    path === "/" || (path.startsWith("~/") || path.startsWith("/")) &&
+      path.slice(path.startsWith("~/") ? 2 : 1).split("/").every(fileName)))].sort();
+  params.delete("selected");
+  params.delete("tree");
+  const deep = params.get("deep") === "1" && !!params.get("q");
+  if (!deep) for (const name of selected) params.append("selected", name);
+  const parents = new Set<string>();
+  for (const path of tree) {
+    for (let i = path.indexOf("/"); i !== -1; i = path.indexOf("/", i + 1)) {
+      if (i !== 0 || path.length > 1) parents.add(path.slice(0, i) || "/");
+    }
+  }
+  for (const path of tree) if (!parents.has(path)) params.append("tree", path);
+  if (params.get("home-tree") !== "closed" || tree.some(path => path.startsWith("~/"))) params.delete("home-tree");
+  else params.set("home-tree", "closed");
+  for (const [key, allowed] of [["hidden", ["1"]], ["sort", ["size", "mtime"]], ["order", ["desc"]], ["deep", deep ? ["1"] : []]] as const) {
+    const value = params.get(key);
+    if (value && (allowed as readonly string[]).includes(value)) params.set(key, value);
+    else params.delete(key);
+  }
+  for (const key of ["q", "path", "info", "node"]) {
+    const value = params.get(key);
+    if (value && (key !== "node" || value !== "self")) params.set(key, value);
+    else params.delete(key);
+  }
 }
 
 export function routeHash(view: string, params: URLSearchParams | Record<string, string> = {}): string {

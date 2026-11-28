@@ -83,3 +83,17 @@ html.dark {
   [data-seed-history-status] [data-slot="dialog-close"] { display: grid; place-items: center; }
   [data-seed-attachment-preview] [data-slot="dialog-header"] { padding-inline: 44px; }
 }
+
+/* Keep page controls in reach while the list of recorded runs scrolls. */
+[data-seed-run-history][role="dialog"] {
+  display: flex;
+  flex-direction: column;
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+}
+[data-seed-run-history] ul { min-height: 0; overflow: auto; }
+[data-seed-run-history] nav, [data-seed-run-history] [data-slot="dialog-header"] { flex-shrink: 0; }
+@media (max-width: 639px) {
+  [data-seed-run-history] button { min-width: 44px; min-height: 44px; }
+  [data-seed-run-history] [data-slot="dialog-header"] { padding-inline: 44px; }
+}

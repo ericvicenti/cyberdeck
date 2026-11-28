@@ -1,4 +1,4 @@
-import { updateParams, useRouteTitle } from "../lib/navigation";
+import { fileTreeContains, readRoute, updateParams, useRouteTitle, writeRoute } from "../lib/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, post, rawUrl, navigate, routeNode, fmtBytes, fmtAgo, fmtMode, fmtOctal, ApiError } from "../lib/api";
 import { useFleet } from "../lib/fleet";
@@ -214,28 +214,54 @@ function TreeNode(props: {
   name: string;
   depth: number;
   current: string;
-  defaultOpen?: boolean;
-  onNavigate: (p: string) => void;
+  branch: string;
+  branches: string[];
+  homeOpen: boolean;
+  onToggle: (branch: string, open: boolean, directory?: string) => void;
+  onLocked: () => void;
+  onIssue: (branch: string, problem: string | undefined) => void;
   node: string;
 }) {
-  const [open, setOpen] = useState(!!props.defaultOpen);
-  const [children, setChildren] = useState<{ name: string; path: string }[] | null>(null);
+  const open = props.branch === "~" ? props.homeOpen : props.branches.some(branch => fileTreeContains(props.branch, branch));
+  const [children, setChildren] = useState<{ name: string; path: string }[]>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const isCurrent = props.current === props.path;
+  const lock = useRef(props.onLocked);
+  lock.current = props.onLocked;
 
   useEffect(() => {
     if (!open || children) return;
-    api<Listing>(`/api/fs/list?path=${encodeURIComponent(props.path)}`, { node: props.node })
-      .then((res) =>
-        setChildren(
-          res.entries
-            .filter((e) => !e.hidden && (e.type === "dir" || (e.type === "symlink" && e.targetType === "dir")))
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((e) => ({ name: e.name, path: joinPath(res.path, e.name) }))
-        )
-      )
-      .catch(() => setChildren([]));
-  }, [open]);
+    const controller = new AbortController();
+    setError("");
+    api<Listing>(`/api/fs/list?path=${encodeURIComponent(props.path)}`, { node: props.node, signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return;
+        setChildren(res.entries
+          .filter(e => !e.hidden && (e.type === "dir" || e.type === "symlink" && e.targetType === "dir"))
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map(e => ({ name: e.name, path: joinPath(res.path, e.name) })));
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) return lock.current();
+        setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => controller.abort();
+  }, [open, children, props.node, props.path, attempt]);
 
+  const requestedChildren = new Set<string>();
+  const prefix = props.branch === "/" ? "/" : props.branch + "/";
+  for (const branch of props.branches) {
+    if (branch !== props.branch && branch.startsWith(prefix)) requestedChildren.add(branch.slice(prefix.length).split("/")[0]);
+  }
+  for (const child of children || []) requestedChildren.delete(child.name);
+  const missing = open && children ? [...requestedChildren].sort() : [];
+  const issue = open && (error || (missing.length ? "Folder not found" : undefined)) || undefined;
+  useEffect(() => {
+    props.onIssue(props.branch, issue);
+    return () => props.onIssue(props.branch, undefined);
+  }, [props.onIssue, props.branch, issue]);
   return (
     <div>
       <div
@@ -243,26 +269,32 @@ function TreeNode(props: {
           isCurrent ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200"
         }`}
         style={{ paddingLeft: 4 + props.depth * 12 }}
-        onClick={() => {
-          setOpen(true);
-          props.onNavigate(props.path);
-        }}
+        onClick={() => props.onToggle(props.branch, true, props.path)}
       >
         <button
+          aria-label={`${open ? "Collapse" : "Expand"} ${props.branch}`}
+          aria-expanded={open}
           className="shrink-0 text-zinc-600 hover:text-zinc-300"
           onClick={(e) => {
             e.stopPropagation();
-            setOpen(!open);
+            props.onToggle(props.branch, !open);
           }}
         >
           {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         </button>
         <FolderIcon size={13} className={isCurrent ? "text-emerald-400" : "text-zinc-600"} />
-        <span className="truncate">{props.name}</span>
+        <button className="min-w-0 truncate text-left" onClick={event => {
+          event.stopPropagation();
+          props.onToggle(props.branch, true, props.path);
+        }}>{props.name}</button>
       </div>
+      {missing.map(name => <div role="alert" className="pl-5 text-xs text-amber-300" key={name}>
+        Folder not found: {name} <button className="underline" onClick={() => props.onToggle(joinPath(props.branch, name), false)}>Remove from link</button>
+      </div>)}
+      {open && error && <div role="alert" className="pl-5 text-xs text-amber-300">{error} <button className="underline" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>}
       {open &&
         children?.map((c) => (
-          <TreeNode key={c.path} path={c.path} name={c.name} depth={props.depth + 1} current={props.current} onNavigate={props.onNavigate} node={props.node} />
+          <TreeNode {...props} key={c.path} path={c.path} branch={joinPath(props.branch, c.name)} name={c.name} depth={props.depth + 1} />
         ))}
     </div>
   );
@@ -281,13 +313,22 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
   /** Every filesystem call of this view goes to `node`. */
   const fs = useCallback(<T,>(p: string, init?: RequestInit) => api<T>(p, { ...init, node }), [node]);
   const fsPost = useCallback(<T,>(p: string, body: unknown) => post<T>(p, body, node), [node]);
-  const [listing, setListing] = useState<Listing | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [directory, setDirectory] = useState<{ path: string; listing?: Listing; error?: string }>();
+  const listing = directory?.path === path ? directory.listing : undefined;
+  const error = directory?.path === path ? directory.error : undefined;
+  const activePath = useRef(path);
+  activePath.current = path;
   const showHidden = params.get("hidden") === "1";
   const setShowHidden = (value: boolean) => updateParams({ hidden: value ? "1" : null });
   const sortKey = ["size", "mtime"].includes(params.get("sort") ?? "") ? params.get("sort")! : "name";
   const sortDir = params.get("order") === "desc" ? -1 : 1;
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  const requested = params.getAll("selected");
+  const setSel = (names: Set<string>) => {
+    const next = readRoute().params;
+    next.delete("selected");
+    for (const name of names) next.append("selected", name);
+    writeRoute("files", next);
+  };
   const [anchor, setAnchor] = useState<string | null>(null);
   const [clip, setClip] = useState<Clipboard>(null);
   const [ctx, setCtx] = useState<{ x: number; y: number; entry: Entry | null } | null>(null);
@@ -302,8 +343,13 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
   const filter = params.get("q") ?? "";
   const setFilter = (q: string) => updateParams({ q, deep: null }, "edit");
   const deep = params.get("deep") === "1";
-  useRouteTitle(error ? `Cannot open ${path} · Files` : infoName ? `${listing && !infoEntry ? "File not found" : infoName} · File info` : undefined);
-  const [deepResults, setDeepResults] = useState<string[] | null>(null);
+  const [search, setSearch] = useState<{ owner: string; results?: string[]; error?: string }>();
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const searchOwner = JSON.stringify([node, path, filter, searchAttempt]);
+  const deepResults = deep && search?.owner === searchOwner ? search.results : undefined;
+  const searchError = deep && search?.owner === searchOwner ? search.error : undefined;
+  const lock = useRef(onLocked);
+  lock.current = onLocked;
   const [dragOver, setDragOver] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [pathEdit, setPathEdit] = useState<string | null>(null);
@@ -319,27 +365,70 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
 
   const loadSeq = useRef(0);
   const load = useCallback(async () => {
+    if (activePath.current !== path) return;
     const seq = ++loadSeq.current;
     try {
-      setError(null);
       const res = await fs<Listing>(`/api/fs/list?path=${encodeURIComponent(path)}`);
       if (seq !== loadSeq.current) return; // a newer navigation superseded this fetch
-      setListing(res);
-      setSel(new Set());
+      if (!res || typeof res.path !== "string" || typeof res.home !== "string" || !Array.isArray(res.entries) ||
+          !res.users || !res.groups || res.entries.some(entry => !entry || typeof entry.name !== "string" || !["file", "dir", "symlink"].includes(entry.type))) {
+        throw new Error("The server returned an invalid directory listing.");
+      }
+      setDirectory({path, listing:res});
     } catch (err) {
       if (seq !== loadSeq.current) return;
-      if (err instanceof ApiError && err.status === 401) return onLocked();
-      setError(`${nodeName}: ${err instanceof Error ? err.message : err}`);
+      if (err instanceof ApiError && err.status === 401) return lock.current();
+      setDirectory({path, error:`${nodeName}: ${err instanceof Error ? err.message : err}`});
     }
   }, [path, fs, nodeName]);
 
   useEffect(() => {
-    setListing(null);
+    setAnchor(null);
+    setCtx(null);
+    setTransientDialog(null);
     load();
     return () => { loadSeq.current++; };
   }, [load]);
 
-  const go = (p: string) => navigate("files", { path: p, node: node || undefined });
+  const [treeIssues, setTreeIssues] = useState<Record<string, string>>({});
+  const onTreeIssue = useCallback((branch: string, issue: string | undefined) => {
+    setTreeIssues(current => {
+      if (current[branch] === issue) return current;
+      const next = {...current};
+      if (issue) next[branch] = issue;
+      else delete next[branch];
+      return next;
+    });
+  }, []);
+  const branches = params.getAll("tree");
+  const failedBranch = branches.find(branch => Object.keys(treeIssues).some(parent => fileTreeContains(parent, branch)));
+  const homeOpen = params.get("home-tree") !== "closed";
+  const directoryParams = (directory: string) => {
+    const next = new URLSearchParams({ path: directory });
+    if (node) next.set("node", node);
+    for (const branch of branches) next.append("tree", branch);
+    if (!homeOpen) next.set("home-tree", "closed");
+    return next;
+  };
+  const go = (directory: string, select?: string) => {
+    const next = directoryParams(directory);
+    if (select) next.set("selected", select);
+    writeRoute("files", next);
+  };
+  const toggleBranch = (branch: string, open: boolean, directory?: string) => {
+    const next = directory ? directoryParams(directory) : readRoute().params;
+    next.delete("tree");
+    for (const current of branches) if (open || !fileTreeContains(branch, current)) next.append("tree", current);
+    if (branch === "~") {
+      if (open) next.delete("home-tree");
+      else next.set("home-tree", "closed");
+    } else if (open) next.append("tree", branch);
+    else if (branch !== "/") {
+      const parent = branch.slice(0, branch.lastIndexOf("/")) || "/";
+      if (parent !== "~") next.append("tree", parent);
+    }
+    writeRoute("files", next);
+  };
 
   const visible = useMemo(() => {
     if (!listing) return [];
@@ -354,7 +443,21 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
       });
   }, [listing, showHidden, filter, sortKey, sortDir]);
 
-  const selPaths = useMemo(() => [...sel].map((n) => joinPath(listing?.path ?? path, n)), [sel, listing, path]);
+  // URL names can be shared by another account or hidden by a filter. Only
+  // visible entries returned by this directory are eligible for file actions.
+  const selectedNames = new Set(requested);
+  const sel = new Set(visible.filter(entry => selectedNames.has(entry.name)).map(entry => entry.name));
+  const unavailable = listing && !error ? requested.length - sel.size : 0;
+  const selectionLabel = unavailable ? "Selection unavailable" : requested.length === 1 ? requested[0] : `${requested.length} selected`;
+  const qualifier = node ? ` · ${target?.name || node}` : "";
+  const detailTitle = error ? `Cannot open ${path} · Files`
+    : infoName ? `${listing && !infoEntry ? "File not found" : infoName} · File info`
+    : deep ? `${searchError ? "Search unavailable" : !deepResults ? "Searching" : "Search"} · ${filter} · ${path} · Files`
+    : requested.length ? `${selectionLabel} · ${path} · Files`
+    : failedBranch ? `Folder unavailable · ${failedBranch} · Files` : undefined;
+  useRouteTitle(detailTitle && detailTitle + qualifier);
+
+  const selPaths = [...sel].map(name => joinPath(listing?.path ?? path, name));
 
   // ----- actions -----
   const doOpen = (e: Entry) => {
@@ -434,21 +537,31 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
 
   const doDeepSearch = () => updateParams({ deep: "1" });
   useEffect(() => {
-    setDeepResults(null);
     if (!deep || !filter) return;
-    let alive = true;
-    fs<{ results: string[] }>(`/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`)
-      .then(res => { if (alive) setDeepResults(res.results); })
-      .catch(err => { if (alive) toast(String(err instanceof Error ? err.message : err)); });
-    return () => { alive = false; };
-  }, [deep, path, filter, fs]);
+    const controller = new AbortController();
+    setSearch(undefined);
+    fs<{ results: string[] }>(`/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`, { signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(res?.results) || !res.results.every(value => typeof value === "string" && value.startsWith("/"))) {
+          throw new Error("The server returned invalid search results.");
+        }
+        setSearch({ owner: searchOwner, results: res.results });
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) return lock.current();
+        setSearch({ owner: searchOwner, error: err instanceof Error ? err.message : String(err) });
+      });
+    return () => controller.abort();
+  }, [deep, path, filter, fs, searchOwner]);
 
   // ----- selection -----
   const clickRow = (e: Entry, ev: React.MouseEvent) => {
     ev.stopPropagation();
     const names = visible.map((v) => v.name);
-    if (ev.shiftKey && anchor) {
-      const a = names.indexOf(anchor);
+    if (ev.shiftKey && sel.size) {
+      const a = names.indexOf(anchor && sel.has(anchor) ? anchor : [...sel][0]);
       const b = names.indexOf(e.name);
       if (a >= 0 && b >= 0) {
         setSel(new Set(names.slice(Math.min(a, b), Math.max(a, b) + 1)));
@@ -469,7 +582,13 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const inField = (ev.target as HTMLElement)?.tagName?.match(/INPUT|TEXTAREA|SELECT/);
-      if (inField || dialog) return;
+      if (inField) return;
+      if (infoName && ev.key === "Escape") {
+        ev.preventDefault();
+        updateParams({ info: null });
+        return;
+      }
+      if (dialog || !listing || deep || error) return;
       const mod = ev.metaKey || ev.ctrlKey;
       if (mod && ev.key === "a") {
         ev.preventDefault();
@@ -487,14 +606,15 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
       } else if (ev.key === "Enter" && sel.size === 1) {
         const e = visible.find((v) => v.name === [...sel][0]);
         if (e) doOpen(e);
-      } else if (ev.key === "Escape") {
+      } else if (ev.key === "Escape" && (requested.length || ctx)) {
+        ev.preventDefault();
         setSel(new Set());
         setCtx(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, sel, clip, listing, dialog, selPaths]);
+  }, [visible, sel, clip, listing, dialog, deep, error, infoName, selPaths, requested.length, ctx]);
 
   useEffect(() => {
     const close = () => setCtx(null);
@@ -590,7 +710,6 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
           doUpload(e.dataTransfer.files);
         }
       }}
-      onClick={() => setSel(new Set())}
     >
       {/* toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-2" onClick={(e) => e.stopPropagation()}>
@@ -646,13 +765,12 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           <form onSubmit={(event) => { event.preventDefault(); if (filter) doDeepSearch(); }}>
           <input
             value={filter}
             onChange={(e) => {
               setFilter(e.target.value);
-              setDeepResults(null);
             }}
             placeholder="filter · Enter = deep search"
             className="w-32 rounded-lg border border-zinc-800 sm:w-52 bg-zinc-900 px-3 py-1.5 text-xs outline-none focus:border-zinc-600"
@@ -712,41 +830,45 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
         {/* directory tree (desktop) */}
         {listing && (
           <aside className="hidden w-52 shrink-0 overflow-auto border-r border-zinc-800/70 p-1.5 md:block" data-testid="file-tree">
-            <TreeNode key={`home-${node}`} path={listing.home} name="~" depth={0} defaultOpen current={listing.path} onNavigate={go} node={node} />
-            <TreeNode key={`root-${node}`} path="/" name="/" depth={0} current={listing.path} onNavigate={go} node={node} />
+            <TreeNode key={`home-${node}`} path={listing.home} name="~" depth={0} branch="~" branches={branches} homeOpen={homeOpen} current={listing.path} onToggle={toggleBranch} node={node} onIssue={onTreeIssue} onLocked={onLocked} />
+            <TreeNode key={`root-${node}`} path="/" name="/" depth={0} branch="/" branches={branches} homeOpen={homeOpen} current={listing.path} onToggle={toggleBranch} node={node} onIssue={onTreeIssue} onLocked={onLocked} />
           </aside>
         )}
 
       {/* body */}
-      <div className={`relative min-w-0 flex-1 overflow-auto ${dragOver ? "ring-2 ring-inset ring-emerald-500/60" : ""}`}>
+      <div onClick={event => { if (event.target === event.currentTarget && requested.length) setSel(new Set()); }} className={`relative min-w-0 flex-1 overflow-auto ${dragOver ? "ring-2 ring-inset ring-emerald-500/60" : ""}`}>
         {error && (
-          <div className="m-6 rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">{error}</div>
+          <div role="alert" className="m-6 rounded-lg border border-red-900 bg-red-950/40 px-4 py-3 text-sm text-red-300">{error} <button className="underline" onClick={load}>Retry listing</button></div>
         )}
 
-        {deepResults ? (
+        {unavailable > 0 && !deep && <div role="status" className="px-4 py-2 text-sm text-amber-300">
+          {unavailable} selected {unavailable === 1 ? "item is" : "items are"} missing or filtered out. <button className="underline" onClick={() => setSel(sel)}>Clear unavailable selection</button>
+        </div>}
+        {deep ? (
           <div className="p-4">
             <div className="mb-2 flex items-center gap-3 text-xs text-zinc-500">
               <span>
-                {deepResults.length} result{deepResults.length === 1 ? "" : "s"} for “{filter}” under {listing?.path}
+                {searchError ? "Search unavailable" : deepResults ? `${deepResults.length} result${deepResults.length === 1 ? "" : "s"}` : "Searching"} for “{filter}” under {listing?.path ?? path}
               </span>
               <button className="text-emerald-400 hover:underline" onClick={() => updateParams({ deep: null })}>
                 back to listing
               </button>
             </div>
             <div className="divide-y divide-zinc-800/60 overflow-hidden rounded-lg border border-zinc-800">
-              {deepResults.map((p) => (
+              {searchError && <div role="alert" className="px-3 py-2 text-sm text-amber-300">{searchError} <button className="underline" onClick={() => setSearchAttempt(value => value + 1)}>Retry search</button></div>}
+              {deepResults?.map((p) => (
                 <button
                   key={p}
                   className="block w-full px-3 py-2 text-left font-mono text-xs text-zinc-300 hover:bg-zinc-900"
                   onClick={() => {
                     const parent = p.slice(0, p.lastIndexOf("/"));
-                    go(parent);
+                    go(parent || "/", p.slice(p.lastIndexOf("/") + 1));
                   }}
                 >
                   {p}
                 </button>
               ))}
-              {deepResults.length === 0 && <div className="px-3 py-6 text-center text-sm text-zinc-500">Nothing found.</div>}
+              {deepResults?.length === 0 && <div className="px-3 py-6 text-center text-sm text-zinc-500">Nothing found.</div>}
             </div>
           </div>
         ) : (
@@ -807,6 +929,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
                     tabIndex={0}
                     role="button"
                     aria-label={`Open ${e.name}`}
+                    aria-pressed={sel.has(e.name)}
                     data-tv-activate="double"
                     data-testid={`row-${e.name}`}
                     className={`cursor-default select-none ${sel.has(e.name) ? "bg-emerald-900/25" : "hover:bg-zinc-900/50"}`}
@@ -905,6 +1028,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
         <span data-testid="status-count">
           {visible.length} item{visible.length === 1 ? "" : "s"}
           {sel.size > 0 && ` · ${sel.size} selected`}
+          {requested.length > 0 && <button aria-label="Clear selection" className="ml-2 text-zinc-400 underline" onClick={() => setSel(new Set())}>Clear</button>}
           {clip && ` · clipboard: ${clip.paths.length} (${clip.mode})`}
         </span>
         <span className="hidden lg:inline">⌘C copy · ⌘X cut · ⌘V paste · ⌘A all · ⌫ delete · drag to move · drop files to upload</span>

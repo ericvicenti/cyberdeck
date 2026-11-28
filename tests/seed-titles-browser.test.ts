@@ -62,6 +62,7 @@ const toolEvents = [
  { type: "tool_result", toolCallId: "continued-call", name: "continue_session", output: { sessionId: "two", title: "Recorded successor" } },
  { type: "message", role: "assistant", content: "These are recorded tool results" },
 ];
+let historyCount = 106, historyReadStatus = 200, invalidHistory = "", holdHistory = false;
 let recordedSteps = false, stepGraphStatus = 200, largeGraph = false, outsideRead = 200, outsideMode = "", holdOutside = false;
 const stepChild = "script step /?&", outsideChild = "late:child /?&", outsideParent = "archived parent";
 const workflowId = "workflow /?&";
@@ -215,6 +216,20 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       if (globalPaged) return ok({ _: "ListSessionsResponse", agents: [agent("alpha", node)],
         sessions: [session(action.cursor === "page-3" ? "older" : action.cursor === "page-2" ? "two" : "one", node)],
         nextCursor: action.cursor === "page-3" || node === "external" && action.cursor === "page-2" ? undefined : action.cursor === "page-2" ? "page-3" : "page-2" });
+    }
+    if (action._ === "ListRuns" && action.sessionId && action.limit === 200) {
+      const status = historyReadStatus;
+      if (holdHistory) await new Promise<void>(resolve => pending.add(resolve));
+      if (status !== 200) return fail(status, "Run history unavailable.");
+      const runs = Array.from({length:historyCount}, (_, n) => ({
+        ...run("history/" + n, node), account:session(action.sessionId, node).account,
+        sessionId:action.sessionId, title:`Recorded run ${n+1}`, createdAt:300-n
+      }));
+      if (invalidHistory === "owner") runs[0].account = "another-account";
+      if (invalidHistory === "session") runs[0].sessionId = "another-session";
+      if (invalidHistory === "child") runs[0].rootRunId = "other-root";
+      if (invalidHistory === "duplicate") runs[1] = runs[0];
+      return ok({_: "ListRunsResponse", runs});
     }
     if (action._ === "ListRuns" && action.sessionId === "inline") {
       const status=inlineListStatus, malformed=malformedInlineList;
@@ -439,6 +454,7 @@ let browser:Browser;
 beforeAll(async()=>{browser=await chromium.launch();});
 afterAll(async()=>{for(const release of pending)release();await browser.close();server.stop(true);expect(unexpected).toEqual([]);expect(errors).toEqual([]);});
 async function fresh(fn:(page:Page)=>Promise<void>){
+ historyCount=106; historyReadStatus=200; invalidHistory=""; holdHistory=false;
  const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(12000);page.on("pageerror",e=>errors.push(e.message));
  page.setDefaultNavigationTimeout(process.env.CYBERDECK_TEST_ORIGIN ? 30000 : 12000);
  await page.route("**/*",route=>new URL(route.request().url()).origin===server.url.origin?route.continue():route.abort());
@@ -3814,4 +3830,126 @@ test("Seed workflow window retries an unavailable ancestor at the same link",()=
  await page.getByRole("button",{name:"Retry",exact:true}).first().click();
  await title(page,"Error · Archived transform · Seed run · Cyberdeck");
  expect(page.url()).toBe(link);expect(await page.evaluate(()=>history.length)).toBe(before);
+}),browserBudget);
+
+const historyHref = (view: string, pageNumber = 1, node = "peer-b", id = "transcript") => {
+ const params = new URLSearchParams({panel:"runs"});
+ if(pageNumber !== 1) params.set("run-page", String(pageNumber));
+ return view === "Seed" ? href(`session/${id}?${params}`, node)
+   : `${server.url}#/term?${new URLSearchParams({session:"seed-"+id,node,...Object.fromEntries(params)})}`;
+};
+const historyTitle = (number: number) => `Run history · Page ${number} · peer-b First conversation · Seed · Peer B · Cyberdeck`;
+
+for (const view of ["Seed","Sessions"]) {
+ test(`Seed run history ${view} opens from the transcript and restores pages without reloading the draft or executing a run`, () => fresh(async page => {
+  const initialRead = reads.length;
+  inlineComposerAvailable=true;
+  await page.goto(detailHref(view,"transcript",[],"peer-b"));
+  const composer=page.locator('[contenteditable="true"]').first();
+  await composer.fill("Keep this run history draft");
+  await page.getByRole("button",{name:"Open options",exact:true}).first().click();
+  await page.getByText("Run history",{exact:true}).click();
+  await title(page,historyTitle(1));
+  const dialog=page.getByRole("dialog"), firstPage=page.url(), start=await page.evaluate(()=>history.length);
+  expect(await dialog.getByRole("link").count()).toBe(50);
+  const journals=subscriptions.length;
+  await dialog.getByRole("button",{name:"Next",exact:true}).click(); await title(page,historyTitle(2));
+  const link=page.url();
+  expect(await dialog.getByRole("link").first().innerText()).toContain("Recorded run 51");
+  expect(await page.evaluate(()=>history.length)).toBe(start+1);
+  await page.goBack(); await title(page,historyTitle(1)); expect(page.url()).toBe(firstPage);
+  await page.goForward(); await title(page,historyTitle(2));
+  expect(subscriptions.length).toBe(journals);
+  expect(reads.slice(initialRead).filter(row=>row.action._==="ListRuns" && row.action.limit===200)).toHaveLength(1);
+  expect(reads.slice(initialRead).some(row=>row.action._==="GetRunJournal" || row.action._==="GetRun")).toBe(false);
+  await page.keyboard.press("Escape"); await dialog.waitFor({state:"hidden"});
+  expect(await composer.innerText()).toContain("Keep this run history draft");
+  await page.goBack(); await title(page,historyTitle(2)); expect(page.url()).toBe(link);
+  const other=await browser.newPage();
+  try { await other.goto(link); await title(other,historyTitle(2)); expect(await other.getByRole("dialog").getByRole("link").count()).toBe(50); }
+  finally { await other.close(); }
+  await page.reload(); await title(page,historyTitle(2));
+  const target=dialog.getByRole("link").first(), targetUrl=await target.getAttribute("href");
+  expect(new URL(targetUrl!).hash.startsWith("#/seed?")).toBe(true);
+  await target.click();
+  await page.waitForFunction(()=>document.title.includes("Review navigation"));
+  expect(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("node")).toBe("peer-b");
+  await page.goBack(); await title(page,historyTitle(2));
+ }),browserBudget);
+
+ test(`Seed run history ${view} handles an empty, missing, invalid and capped page`,()=>fresh(async page=>{
+  historyCount=0;await page.goto(historyHref(view));await page.getByText("No runs recorded for this session.").waitFor();
+  historyCount=5;await page.goto("about:blank");await page.goto(historyHref(view,4));
+  await title(page,"Run history not found · Seed · Peer B · Cyberdeck");
+  await page.getByRole("button",{name:"Go to last page"}).click(); await title(page,historyTitle(1));
+  expect(page.url()).not.toContain("run-page");
+  historyCount=200;await page.goto("about:blank");await page.goto(historyHref(view,4));
+  await title(page,historyTitle(4)); await page.getByRole("link",{name:/Recorded run 200/}).waitFor();
+  expect(await page.getByRole("button",{name:"Next",exact:true}).isDisabled()).toBe(true);
+  await page.getByText("The server returns the newest 200 runs.").waitFor();
+  await page.goto(historyHref(view,99));await title(page,historyTitle(1));expect(page.url()).not.toContain("run-page");
+ }),browserBudget);
+
+ test(`Seed run history ${view} retains a denied page, validates roots and retries with the recipient's signing node`,()=>fresh(async page=>{
+  const initialRead = reads.length;
+  historyReadStatus=403;await page.goto(historyHref(view,2));await title(page,"Access denied · Seed · Peer B · Cyberdeck");
+  const link=page.url(),start=await page.evaluate(()=>history.length), dialog=page.getByRole("dialog");
+  historyReadStatus=200;
+  for(const malformed of ["owner","duplicate","child","session"]){
+    invalidHistory=malformed;const n=reads.length;
+    await dialog.getByRole("button",{name:/Retry/}).click();
+    await waitInlineFixture(()=>reads.length>n);
+    await dialog.getByText("Invalid session run history.",{exact:false}).first().waitFor();
+    await title(page,"Run history unavailable · Seed · Peer B · Cyberdeck");
+    expect(await dialog.getByRole("link").count()).toBe(0);
+  }
+  invalidHistory="";await dialog.getByRole("button",{name:/Retry/}).click();
+  await title(page,historyTitle(2));expect(page.url()).toBe(link);expect(await page.evaluate(()=>history.length)).toBe(start);
+  expect(reads.slice(initialRead).filter(row=>row.action._==="ListRuns" && row.action.limit===200).every(row=>row.node==="peer-b")).toBe(true);
+ }),browserBudget);
+}
+test("Seed run history ignores a late signed read after leaving a session and waits for session access",()=>fresh(async page=>{
+ holdHistory=true; await page.goto(historyHref("Seed",2));await waitInlineFixture(()=>pending.size>0);
+ await page.evaluate(url=>location.hash=new URL(url).hash,href("session/two","peer-a"));
+ await title(page,"peer-a Second conversation · Seed session · Peer A · Cyberdeck");
+ for(const release of pending) release(); pending.clear(); holdHistory=false;
+ expect(await page.getByRole("dialog").count()).toBe(0);
+ const before=reads.length;sessionReadStatus=403;await page.goto(historyHref("Sessions",2));
+ await title(page,"Access denied · Seed · Peer B · Cyberdeck");
+ expect(reads.slice(before).some(row=>row.action._==="ListRuns" && row.action.limit===200)).toBe(false);
+}),browserBudget);
+
+test("Seed run history shows the receiving account's shared session, external server and signing node",()=>fresh(async page=>{
+ inlineShared=true;
+ await page.goto(historyHref("Sessions",2,"peer-b","inline"));
+ await title(page,historyTitle(2));await page.getByRole("link",{name:/Recorded run 51 /}).first().waitFor();
+ const start=reads.length, signed=signingNodes.length;
+ const external=String(server.url)+"seed-fixture/external";
+ await page.goto(href("session/transcript?server="+encodeURIComponent(external)+"&panel=runs&run-page=3","peer-a"));
+ await title(page,"Run history · Page 3 · external First conversation · Seed · Peer A · Cyberdeck");
+ expect(reads.slice(start).some(row=>row.node==="external" && row.action._==="ListRuns" && row.action.limit===200)).toBe(true);
+ expect(signingNodes.slice(signed)).toContain("peer-a");
+ const link=await page.getByRole("dialog").getByRole("link").first().getAttribute("href");
+ const route=new URLSearchParams(new URL(link!).hash.split("?")[1]);
+ expect(route.get("node")).toBe("peer-a");
+ expect(new URLSearchParams(route.get("r")!.split("?")[1]).get("server")).toBe(external);
+}),browserBudget);
+
+test("Seed run history fits a narrow viewport with loading, populated, denied and empty pages",()=>fresh(async page=>{
+ const shots=process.env.CYBERDECK_NAV_SHOTS;
+ for(const width of [390,1280]) for(const colorScheme of ["light","dark"] as const) {
+   await page.setViewportSize({width,height:820});await page.emulateMedia({colorScheme});
+   for(const state of ["ready","denied","empty","loading"]) {
+     historyCount=state==="empty"?0:106; historyReadStatus=state==="denied"?403:200;holdHistory=state==="loading";
+     await page.goto("about:blank");await page.goto(historyHref("Seed",state==="ready"?2:1));
+     const dialog=page.getByRole("dialog");
+     if(state==="ready") await dialog.getByRole("link").first().waitFor();
+     else if(state==="loading") await dialog.getByText("Loading run history…").waitFor();
+     else if(state==="empty") await dialog.getByText("No runs recorded for this session.").waitFor();
+     else await dialog.getByRole("button",{name:/Retry/}).waitFor();
+     expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+     if(shots) await page.screenshot({path:join(shots,`run-history-${state}-${width}-${colorScheme}.png`),animations:"disabled"});
+     holdHistory=false;for(const release of pending)release();pending.clear();
+   }
+ }
 }),browserBudget);

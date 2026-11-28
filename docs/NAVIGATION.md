@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-11-25. Open coverage is listed with each route owner.
+Updated 2026-11-28. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-11-25.md`.
+`handoff/routines/cyberdeck-navigation/2026-11-28.md`.
 
 ## Source and rollout status
 
@@ -77,7 +77,7 @@ credentials should not be replayed from a link.
 | `agents` / Agents | task focus, run, log file, session query/host/tool, handoff disclosure, project prefill | Covered, including late search suppression. Task selection defaults to its run. Follow-scroll preference and launch/task drafts remain transient. Missing tasks/runs/logs have matching errors and titles; log content is keyed to run/file so failed or late requests cannot display another selection. Invalid log names canonicalize to worker.log. Backend failure titles are covered by the same ownership rules; broader session lifecycle checks remain. |
 | `services` / Services | host and service focus | Existing URL parameters retained; legacy Home `service` links fixed centrally. Missing host/service selections and unavailable backend now have matching titles and visible errors. Start/restart/log commands remain explicit. |
 | `data` / Data | root filter, repo query | Covered. Scans are actions; table has a fixed 100-item cap, not a pageable UI. |
-| `files` / Files, TreeNode, dialogs | path, hidden files, sort/order, query, deep search, File Info modal | Covered, including stale listing/deep-search protection. Multi-selection, expanded tree folders, clipboard, rename/chmod/delete/import drafts stay transient; assess any desired navigable selection separately. Failed directory/info has a matching title. |
+| `files` / Files, TreeNode, dialogs | path, hidden files, sort/order, query, deep search, File Info modal | Covered, including stale listing/deep-search protection. Selected rows and expanded directory branches restore from links. File actions use only entries visible in the receiving directory. Clipboard and mutation drafts stay local. Failed directory/info has a matching title. |
 | `edit` / Editor | file path, text/media/markdown, playlist; video transport mode, loop/shuffle | Path/title reconstruct content; empty paths and missing text have accurate views/titles. Documents are retained per node/path across files, primary views and history, preserving unsaved buffers, undo and media. Saves capture a revision and cannot clear later edits; duplicate saves are serialized. Requests and delayed media events stay bound to the original node. Hidden ended/error events cannot navigate or retitle another view. Explicit playlist selection pauses the old track; ordinary navigation leaves playback intact. Drafts remain in memory until tab close, refresh or lock. PDF previews now restore page/zoom/rotation, typed failures and passwords through the parent route (see October 27). Persisted media playback position/preferences remain outside this slice. |
 | `term` / Term, TermPane, SeedPane, PromptBar | node/session, new-session form, cwd prefill; transcript pagination | `filter` selects the tab-strip machine (`self` = serving node, absent = every machine); `target` selects the New form destination independently of the underlying session node. Both restore on reload/new-tab/Back/Forward, and selecting a session retains its filter. Default selection waits for its owner and replaces once; offline/unknown nodes have distinct errors, delayed peers do not become false missing sessions. Seed session links use authenticated entity titles. Links never create a process. Daemon persistence covered in existing E2E. Filtered links now default within their selected machine; unknown filters, fleet lookup errors and failed/denied lists preserve honest URLs and titles. Older overlapping polls cannot replace newer content or trigger stale locks. New-session drafts survive view/history changes in memory per machine and cwd prefill; refresh/lock clears them. Explicit Open preserves newer drafts and never redirects a different view when it finishes. Terminal disconnect, exit and lost states now have matching titles; reconnect needs no route write or process restart. Seed transcript controls and deeper attachment failure diagnostics remain. |
 | `cmux` / Cmux | surface, scrollback, creation form | Surface/scrollback URL/default/title covered. Polling screen response guarded. Workspace creation, input and desktop focus are explicit actions. Missing surfaces have a not-found state/title and never poll a nonexistent terminal. Backend unavailable has its own title. |
@@ -1428,3 +1428,47 @@ and the requested decision without executing a tactic. The recording player
 and inspector now read one transcript. Read failures and mismatched recording
 or match IDs retain the link and offer Retry. See Clipper's
 `~/Code/Commander/docs/navigation.md` and the November 25 Deck report.
+
+### Files selections, folder tree and recursive search (November 28)
+
+A Files link can carry repeated `selected=<filename>` parameters for the
+current directory. Clicking rows, modifier selections, Shift ranges and Clear
+write one history entry per change. Duplicate names and path components
+canonicalize on entry. Missing or filtered rows stay identified in the link
+and show a notice. Only visible entries returned by the selected machine are
+eligible for file actions. Opening File info keeps the selection underneath.
+
+Repeated `tree` values identify expanded sidebar branches. For example,
+`tree=~/Library/Summer` opens both folders under Home. `tree=/Library`
+opens the separate filesystem-root branch. Only the deepest open path of each
+branch is needed. `home-tree=closed` records an explicitly collapsed Home.
+The desktop sidebar restores as directory listings arrive. Folder navigation
+retains its branches, and switching machines starts a fresh tree. An unresolved
+branch displays its failure and keeps the URL available for Retry or correction.
+
+Recursive search keeps its URL through loading, failure, retry and successful
+results. Opening a result selects it in its containing directory. A current
+unauthorized read opens the unlock screen at the requested URL. A superseded
+request cannot lock the next view.
+
+### Seed and Sessions run history (November 28)
+
+Open **Run history** in a session's options menu. The `panel=runs` link
+opens the receiving account's read-only history. `run-page=2` through
+`run-page=4` select later pages of 50. The dialog asks for the most recent
+200 root runs on the selected server and signing node. Each row must belong to
+that session and its owning account. Page changes reuse the result and keep the
+composer and its subscriptions mounted. Each run title links to its standalone
+view. Back returns to the same page. A denied read can retry in place. If the
+requested page has disappeared, its link offers the last available page.
+
+Run the Files and Seed regressions after `bun run build`.
+
+```sh
+bun test tests/navigation-browser.test.ts
+bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed run history|Seed workflow (steps|window)'
+```
+
+The signed ListRuns API returns at most 200 rows. Named older roots and named
+workflow descendants still use the independent recovery paths described above.
+The 200-run session history window and the 200-step tree window are separate.
