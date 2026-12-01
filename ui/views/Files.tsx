@@ -1,6 +1,6 @@
 import { fileTreeContains, readRoute, updateParams, useRouteTitle, writeRoute } from "../lib/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, post, rawUrl, navigate, routeNode, fmtBytes, fmtAgo, fmtMode, fmtOctal, ApiError } from "../lib/api";
+import { api, readPrivateNode, post, rawUrl, navigate, routeNode, fmtBytes, fmtAgo, fmtMode, fmtOctal, ApiError } from "../lib/api";
 import { useFleet, type Target } from "../lib/fleet";
 import { NodePicker } from "../components/NodePicker";
 import { ChevronRight, ChevronDown, DotsIcon, FolderIcon } from "../lib/icons";
@@ -209,18 +209,6 @@ function InfoDialog(props: { entry: Entry; path: string; listing: Listing; onClo
 
 // ---------- directory tree (desktop sidebar) ----------
 
-// A proxied 401 can come from either daemon. Only a rejected local session
-// should open the deck's unlock screen and dispose its retained sessions.
-async function readFiles<T>(node: string, path: string, signal?: AbortSignal): Promise<T> {
-  try {
-    return await api<T>(path, { node, signal });
-  } catch (error) {
-    if (!node || !(error instanceof ApiError) || error.status !== 401) throw error;
-    await api("/api/status", { signal });
-    throw new ApiError(403, "The selected machine denied access.");
-  }
-}
-
 function TreeNode(props: {
   path: string;
   name: string;
@@ -246,7 +234,7 @@ function TreeNode(props: {
     if (!open || children) return;
     const controller = new AbortController();
     setError("");
-    readFiles<Listing>(props.node, `/api/fs/list?path=${encodeURIComponent(props.path)}`, controller.signal)
+    readPrivateNode<Listing>(props.node, `/api/fs/list?path=${encodeURIComponent(props.path)}`, controller.signal)
       .then(res => {
         if (controller.signal.aborted) return;
         setChildren(res.entries
@@ -407,7 +395,7 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
     if (activePath.current !== path) return;
     const seq = ++loadSeq.current;
     try {
-      const res = await readFiles<Listing>(node, `/api/fs/list?path=${encodeURIComponent(path)}`);
+      const res = await readPrivateNode<Listing>(node, `/api/fs/list?path=${encodeURIComponent(path)}`);
       if (seq !== loadSeq.current) return; // a newer navigation superseded this fetch
       if (!res || typeof res.path !== "string" || typeof res.home !== "string" || !Array.isArray(res.entries) ||
           !res.users || !res.groups || res.entries.some(entry => !entry || typeof entry.name !== "string" || !["file", "dir", "symlink"].includes(entry.type))) {
@@ -579,7 +567,7 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
     if (!deep || !filter) return;
     const controller = new AbortController();
     setSearch(undefined);
-    readFiles<{ results: string[] }>(node, `/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`, controller.signal)
+    readPrivateNode<{ results: string[] }>(node, `/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`, controller.signal)
       .then(res => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(res?.results) || !res.results.every(value => typeof value === "string" && value.startsWith("/"))) {

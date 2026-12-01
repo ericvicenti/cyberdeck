@@ -105,7 +105,6 @@ export function App() {
     <>
       {!knownRoute && <section className="p-6"><h1 className="text-xl">Page not found</h1><p className="my-3">No Cyberdeck view named “{route.view}”.</p><button onClick={() => navigate("fleet")}>Go home</button></section>}
       {route.view === "controls" && <Controls />}
-      {route.view === "desktop" && <Suspense fallback={<div className="p-6">Loading desktop…</div>}><Desktop params={route.params} key={`desktop-${nodeId}`} /></Suspense>}
       {route.view === "fleet" && <Home params={route.params} onLocked={lock} />}
       {route.view === "storage" && <Storage params={route.params} onLocked={lock} />}
       {route.view === "projects" && <Projects params={route.params} onLocked={lock} />}
@@ -159,6 +158,11 @@ export function App() {
         </aside>
 
         <main className="min-w-0 flex-1 overflow-hidden">{view}
+          <RetainedView visible={route.view === "desktop"} params={route.params}>{(params, visible) => (
+            <Suspense fallback={<div className="p-6">Loading desktop…</div>}>
+              <Desktop params={params} visible={visible} onLocked={lock} />
+            </Suspense>
+          )}</RetainedView>
           <EditorWorkspace params={route.params} visible={route.view === "edit"} onLocked={lock} />
           <RetainedView visible={route.view === "applications"} params={route.params}>{(params, visible) => <Applications params={params} visible={visible} onLocked={lock} />}</RetainedView>
           <RetainedView visible={route.view === "desk"} params={route.params}>{(params, visible) => <Desk params={params} visible={visible} onLocked={lock} />}</RetainedView></main>

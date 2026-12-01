@@ -54,6 +54,7 @@ const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"1
     if (path === "/api/repos") return Response.json([]);
     if (path === "/api/data") return Response.json({dirs:[{id:1,root:"/home/test",path:"/home/test/media",name:"media",kind:"data",size_bytes:1,cache_bytes:0,mtime:1},{id:2,root:"/other",path:"/other/cache",name:"cache",kind:"cache",size_bytes:1,cache_bytes:0,mtime:1}]});
     if (path === "/api/disks") return original.includes("peer-b") ? Response.json({error:"disk probe failed"},{status:503}) : Response.json({at:Date.now(),disks:[{filesystem:"tank/iris",mount:"/mnt/Iris ambience",totalBytes:100 * 1024 ** 3,usedBytes:40 * 1024 ** 3,freeBytes:60 * 1024 ** 3,percent:40,paths:["/mnt/Iris ambience"]}]});
+    if (path === "/api/desktop/status") return Response.json({host:"Test", platform:"linux", backend:"rdp", ready:true, message:"Ready"});
     if (path === "/api/status") return Response.json({nodeName:"Test",version:"test",roots:[],repos:0});
     if (path === "/api/fs/list") {
       const dir = u.searchParams.get("path") || "/home/test";

@@ -26,10 +26,10 @@ export function readRoute(hash = location.hash): Route {
     params.set("app", "vimm"); params.set("tab", "steam");
   }
   if (view === "files") canonicalizeFileParams(params);
-  if (view === "remote") {
+  if (view === "remote" || view === "desktop") {
     const mode = params.get("mode"), node = params.get("node");
     for (const key of [...params.keys()]) params.delete(key);
-    if (mode === "scroll") params.set("mode", mode);
+    if (view === "remote" && mode === "scroll") params.set("mode", mode);
     if (node && node !== "self") params.set("node", node);
   }
   if (!params.get("node")) params.delete("node");

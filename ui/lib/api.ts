@@ -44,6 +44,18 @@ export async function api<T>(path: string, init?: ApiInit): Promise<T> {
   return res.json();
 }
 
+// A proxied 401 can come from either daemon. Only a rejected local session
+// should open the deck's unlock screen and dispose its retained sessions.
+export async function readPrivateNode<T>(node: string, path: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return await api<T>(path, { node, signal });
+  } catch (error) {
+    if (!node || !(error instanceof ApiError) || error.status !== 401) throw error;
+    await api("/api/status", { signal });
+    throw new ApiError(403, "The selected machine denied access.");
+  }
+}
+
 /** Fetch against a specific node. */
 export const apiOn = <T,>(node: NodeId, path: string, init?: RequestInit): Promise<T> => api<T>(path, { ...init, node });
 

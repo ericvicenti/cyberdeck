@@ -1,10 +1,12 @@
 /// <reference types="novnc__novnc" />
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Guacamole from "guacamole-common-js";
 import RFB from "@novnc/novnc/lib/rfb";
-import { api, desktopWsUrl, navigate, routeNode } from "../lib/api";
-import { useFleet } from "../lib/fleet";
+import { releaseCapture } from "@novnc/novnc/lib/util/events";
+import { ApiError, readPrivateNode, desktopWsUrl, navigate, routeNode } from "../lib/api";
+import { useFleet, type Target } from "../lib/fleet";
 import { NodePicker } from "../components/NodePicker";
+import { readRoute, useRouteTitle } from "../lib/navigation";
 
 type Status = {
   host: string;
@@ -15,10 +17,61 @@ type Status = {
 };
 
 /** Interactive physical desktop of one Cyberdeck host: the machine is in the URL (`?node=`) and picked in the header. */
-export function Desktop({ params }: { params: URLSearchParams }) {
+export function Desktop({ params, visible, onLocked }: { params: URLSearchParams; visible: boolean; onLocked: () => void }) {
   const node = routeNode(params);
-  const { targets } = useFleet();
-  const target = targets.find((t) => t.id === node);
+  const { fleet, targets, error, unauthorized, refresh } = useFleet();
+  const [retained, setRetained] = useState<string[]>([]);
+  const retain = useCallback((id: string, active: boolean) => {
+    setRetained(previous => previous.includes(id) === active ? previous : active ? [...previous, id] : previous.filter(item => item !== id));
+  }, []);
+  const target = targets.find(item => item.id === node);
+  const problem = !node ? undefined : !fleet ? (error ? "Machine list unavailable" : "Loading machine")
+    : !target ? "Machine not paired" : !target.online && !retained.includes(node) ? "Machine offline" : undefined;
+  useRouteTitle(visible && problem ? `${problem} · Desktop · ${target?.name || node}` : undefined);
+  useEffect(() => {
+    if (visible && unauthorized) onLocked();
+  }, [visible, unauthorized, onLocked]);
+  // Drop owners that were unpaired or signed out. A live connection can
+  // outlast an inaccurate offline heartbeat and remains usable on return.
+  useEffect(() => {
+    setRetained(previous => {
+      const next = previous.filter(id => !unauthorized && (!id || !fleet || fleet.nodes.some(peer => peer.id === id)));
+      return next.length === previous.length ? previous : next;
+    });
+  }, [unauthorized, fleet]);
+  const owners = new Set(retained.filter(id => !id || !fleet || targets.some(t => t.id === id)));
+  if (visible && !problem) owners.add(node);
+  return <>
+    {visible && problem && <section className="space-y-3 p-4">
+      <NodePicker value={node} onChange={changeMachine} targets={targets} testId="desktop-node" />
+      <p role={problem === "Loading machine" ? "status" : "alert"}>{problem} · {target?.name || node}</p>
+      {problem !== "Loading machine" && <button className="underline" onClick={refresh}>Retry machine list</button>}
+    </section>}
+    {!unauthorized && [...owners].map(id => {
+      const active = visible && id === node && !problem;
+      return <div key={id} hidden={!active} inert={!active} aria-hidden={!active} className={active ? "h-full" : "hidden"}>
+        <DesktopClient node={id} targets={targets} visible={active} retain={retain} onLocked={onLocked} />
+      </div>;
+    })}
+  </>;
+}
+
+function changeMachine(node: string) {
+  navigate("desktop", { node: node || undefined });
+}
+
+function DesktopClient({ node, targets, visible, retain, onLocked }: {
+  node: string; targets: Target[]; visible: boolean; retain: (node: string, active: boolean) => void; onLocked: () => void;
+}) {
+  const target = targets.find(item => item.id === node);
+  const ownerVisible = useRef(visible);
+  ownerVisible.current = visible;
+  const ownsInput = () => {
+    const route = readRoute();
+    return ownerVisible.current && route.view === "desktop" && routeNode(route.params) === node;
+  };
+  const lock = useRef(onLocked);
+  lock.current = onLocked;
   const [status, setStatus] = useState<Status | null>(null);
   const [error, setError] = useState("");
   const [connecting, setConnecting] = useState(false);
@@ -32,23 +85,48 @@ export function Desktop({ params }: { params: URLSearchParams }) {
   const screen = useRef<HTMLDivElement>(null);
   const client = useRef<Guacamole.Client | null>(null);
   const vnc = useRef<RFB | null>(null);
-  const disconnect = useRef<() => void>(() => {});
-  const refresh = async () => {
-    setError("");
-    try {
-      setStatus(await api<Status>("/api/desktop/status", { node }));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
-  };
+  const [attempt, setAttempt] = useState(0);
+  const [readError, setReadError] = useState<Error>();
   useEffect(() => {
-    void refresh();
-  }, []);
+    if (!visible || session) return;
+    const controller = new AbortController();
+    setReadError(undefined);
+    setStatus(null);
+    readPrivateNode<Status>(node, "/api/desktop/status", controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (!result || typeof result.host !== "string" || !result.host || typeof result.platform !== "string" ||
+          !["vnc", "rdp"].includes(result.backend) || typeof result.ready !== "boolean" || typeof result.message !== "string")
+        throw new Error("The machine returned an invalid desktop status.");
+      setStatus(result);
+    }).catch(error => {
+      if (controller.signal.aborted || !ownsInput()) return;
+      if (error instanceof ApiError && error.status === 401) lock.current();
+      else setReadError(error instanceof Error ? error : new Error(String(error)));
+    });
+    return () => controller.abort();
+  }, [node, visible, session, attempt]);
+  const inputRelease = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    if (!visible) {
+      inputRelease.current();
+      setPassword("");
+    }
+    if (vnc.current) {
+      vnc.current.viewOnly = !visible;
+      vnc.current.focusOnClick = visible;
+    }
+  }, [visible]);
+  const title = readError ? readError instanceof ApiError && readError.status === 403 ? "Access denied" : "Unavailable"
+    : error ? "Connection error" : credentials ? "Sign in" : connected ? "Connected" : connecting ? "Connecting"
+    : !status ? "Checking connection" : !status.ready ? "Set up sharing" : undefined;
+  useRouteTitle(visible && title ? `${title} · Desktop${node ? " · " + (target?.name || node) : ""}` : undefined);
   useEffect(() => {
     if (!session || !status || !screen.current || !viewport.current) return;
     let alive = true;
+    const events = new AbortController();
     let resize: ResizeObserver | undefined;
     let keyboard: Guacamole.Keyboard | undefined;
+    let disconnect: () => void;
     const container = screen.current;
     const frame = viewport.current;
     container.replaceChildren();
@@ -61,17 +139,22 @@ export function Desktop({ params }: { params: URLSearchParams }) {
       setError(
         "Mac sign-in needs HTTPS or localhost. Open Cyberdeck through its private HTTPS address or SSH tunnel.",
       );
+      setSession(0);
+      retain(node, false);
       return;
     }
     const url = new URL(desktopWsUrl({
       width: String(Math.round(frame.clientWidth)),
       height: String(Math.round(frame.clientHeight)),
     }, node));
+    let firstFrame = true;
     const up = () => {
       if (alive) {
         setConnecting(false);
+        setCredentials(false);
         setConnected(true);
-        container.focus();
+        if (firstFrame && ownsInput()) container.focus();
+        firstFrame = false;
       }
     };
     const down = (message: string) => {
@@ -81,11 +164,36 @@ export function Desktop({ params }: { params: URLSearchParams }) {
         setCredentials(false);
         setPassword("");
         setError((previous) => previous || message);
+        setSession(0);
+        retain(node, false);
       }
     };
     if (status.backend === "vnc") {
       const rfb = new RFB(container, url.toString());
       vnc.current = rfb;
+      rfb.viewOnly = !ownsInput();
+      rfb.focusOnClick = ownsInput();
+      // noVNC turns off outgoing input before ungrabbing its keyboard in
+      // viewOnly mode. Release held inputs through the canvas first.
+      const keys = new Map<string, KeyboardEvent>();
+      const buttons = new Map<number, MouseEvent>();
+      const listen = {capture:true, signal:events.signal};
+      container.addEventListener("keydown", event => keys.set(event.code, event), listen);
+      container.addEventListener("keyup", event => keys.delete(event.code), listen);
+      container.addEventListener("mousedown", event => buttons.set(event.button, event), listen);
+      container.addEventListener("mouseup", event => buttons.delete(event.button), listen);
+      inputRelease.current = () => {
+        for (const event of keys.values()) {
+          event.target?.dispatchEvent(new KeyboardEvent("keyup", {key:event.key, code:event.code, location:event.location, bubbles:true}));
+        }
+        for (const event of buttons.values()) {
+          event.target?.dispatchEvent(new MouseEvent("mouseup", {button:event.button, clientX:event.clientX, clientY:event.clientY, bubbles:true}));
+        }
+        const captured = (document as Document & {captureElement?: Element}).captureElement;
+        if (captured && container.contains(captured)) releaseCapture();
+        keys.clear(); buttons.clear();
+        rfb.blur();
+      };
       rfb.scaleViewport = true;
       rfb.resizeSession = false;
       rfb.addEventListener("connect", up);
@@ -104,7 +212,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
           "Screen Sharing rejected the login. Check your Mac username and password.",
         ),
       );
-      disconnect.current = () => rfb.disconnect();
+      disconnect = () => rfb.disconnect();
     } else {
       const tunnel = new Guacamole.WebSocketTunnel(url.origin + url.pathname);
       const guac = new Guacamole.Client(tunnel);
@@ -112,7 +220,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
       const display = guac.getDisplay();
       container.appendChild(display.getElement());
       const scale = () => {
-        if (display.getWidth() && display.getHeight())
+        if (ownsInput() && display.getWidth() && display.getHeight())
           display.scale(
             Math.min(
               frame.clientWidth / display.getWidth(),
@@ -135,31 +243,40 @@ export function Desktop({ params }: { params: URLSearchParams }) {
         down(e.message || "Desktop service is unavailable");
       const mouse = new Guacamole.Mouse(display.getElement());
       const touch = new Guacamole.Mouse.Touchscreen(display.getElement());
+      let heldMouse: Guacamole.Mouse.State | undefined;
       for (const input of [mouse, touch])
         input.onEach(["mousedown", "mousemove", "mouseup"], (event: any) => {
+          if (!ownsInput()) return;
+          heldMouse = event.state.left || event.state.middle || event.state.right ? event.state : undefined;
           container.focus();
           guac.sendMouseState(event.state, true);
         });
       keyboard = new Guacamole.Keyboard(container);
+      const heldKeys = new Set<number>();
       keyboard.onkeydown = (key) => {
-        guac.sendKeyEvent(1, key);
+        if (ownsInput()) { heldKeys.add(key); guac.sendKeyEvent(1, key); }
         return false;
       };
-      keyboard.onkeyup = (key) => guac.sendKeyEvent(0, key);
-      container.onblur = () => {
+      keyboard.onkeyup = (key) => { if (heldKeys.delete(key)) guac.sendKeyEvent(0, key); };
+      inputRelease.current = () => {
         keyboard?.reset();
-        guac.sendMouseState(
-          new Guacamole.Mouse.State(0, 0, false, false, false, false, false),
-        );
+        if (!heldMouse) return;
+        guac.sendMouseState(new Guacamole.Mouse.State(heldMouse.x, heldMouse.y, false, false, false, false, false), true);
+        heldMouse = undefined;
       };
-      disconnect.current = () => guac.disconnect();
+      container.onblur = inputRelease.current;
+      disconnect = () => guac.disconnect();
       guac.connect(url.search.slice(1));
     }
+    // Release against the still-visible canvas before React hides the owner.
+    window.addEventListener("hashchange", () => { if (!ownsInput()) inputRelease.current(); }, {capture:true, signal:events.signal});
     return () => {
       alive = false;
-      keyboard?.reset();
+      inputRelease.current();
+      inputRelease.current = () => {};
+      events.abort();
       resize?.disconnect();
-      disconnect.current();
+      disconnect();
       container.onblur = null;
       container.replaceChildren();
       client.current = null;
@@ -167,6 +284,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
     };
   }, [session]);
   const key = (keysym: number, code?: string) => {
+    if (!ownsInput()) return;
     client.current?.sendKeyEvent(1, keysym);
     client.current?.sendKeyEvent(0, keysym);
     vnc.current?.sendKey(keysym, code ?? null);
@@ -189,7 +307,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
           <h1 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
             Desktop{" "}
             {targets.length > 1 || (node && !target) ? (
-              <NodePicker value={node} onChange={(n) => navigate("desktop", { node: n || undefined })} targets={targets} testId="desktop-node" title="which machine's desktop" />
+              <NodePicker value={node} onChange={changeMachine} targets={targets} testId="desktop-node" title="which machine's desktop" />
             ) : null}
             <span className="text-zinc-500">/ {status?.host ?? (target?.name ?? "…")}</span>
           </h1>
@@ -213,7 +331,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
           <button
             className="rounded border border-zinc-700 px-3 py-2 text-xs"
             onClick={() => {
-              disconnect.current();
+              retain(node, false);
               setSession(0);
               setConnecting(false);
               setConnected(false);
@@ -227,7 +345,7 @@ export function Desktop({ params }: { params: URLSearchParams }) {
           <button
             disabled={!status?.ready}
             className="rounded bg-emerald-400 px-4 py-2 text-xs font-semibold text-zinc-950 disabled:opacity-30"
-            onClick={() => setSession((n) => n + 1)}
+            onClick={() => { retain(node, true); setSession(n => n + 1); }}
           >
             Connect
           </button>
@@ -245,12 +363,12 @@ export function Desktop({ params }: { params: URLSearchParams }) {
           Fullscreen
         </button>
       </header>
-      {error && (
+      {(readError || error) && (
         <p
           role="alert"
           className="border-b border-amber-900 bg-amber-950/30 px-5 py-3 text-sm text-amber-200"
         >
-          {error}
+          {readError?.message || error}
         </p>
       )}
       <div
@@ -275,18 +393,16 @@ export function Desktop({ params }: { params: URLSearchParams }) {
               ▣
             </div>
             <h2 className="text-xl font-medium">
-              {status?.ready
-                ? `${status.host} is ready`
-                : "Set up desktop sharing"}
+              {readError ? "Desktop unavailable" : !status ? "Checking the host…" : status.ready ? `${status.host} is ready` : "Set up desktop sharing"}
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-zinc-400">
               {status?.ready
                 ? "Connect to see the live desktop. Click the screen to use your keyboard; touch to point and scroll."
-                : status?.message ?? "Checking the host…"}
+                 : status?.message}
             </p>
             <button
               className="mt-5 text-sm text-emerald-400 underline underline-offset-4"
-              onClick={() => void refresh()}
+              onClick={() => { setError(""); setAttempt(previous => previous + 1); }}
             >
               Check connection
             </button>
