@@ -4098,3 +4098,18 @@ test("Seed activity history preserves neighboring journals in a capped tree when
  await page.reload();await area.getByRole("button",{name:"info · Neighboring step activity"}).waitFor();
  expect(await area.getByRole("button").allTextContents()).toEqual(expected);
 }),browserBudget);
+
+for(const host of ["Seed","Sessions"]) test(`Seed outside navigation ${host} keeps a focused route link from dismissing the error before navigation`,()=>fresh(async page=>{
+  inlineErrorFixture=true;
+  await page.goto(inlineErrorHref(host));await title(page,inlineErrorTitle());
+  await page.locator("[data-seed-inline-error]").waitFor();
+  const source=page.url(),link=page.getByTestId("nav-data"),length=await page.evaluate(()=>history.length);
+  expect(await link.getAttribute("href")).toBe("#/data");
+  await link.focus();
+  await page.waitForTimeout(100);
+  expect(page.url()).toBe(source);expect(await page.evaluate(()=>history.length)).toBe(length);
+  expect(await link.evaluate(el=>document.activeElement===el)).toBe(true);
+  await link.press("Enter");await title(page,"Data · Cyberdeck");
+  expect(await page.evaluate(()=>history.length)).toBe(length+1);
+  await page.goBack();await title(page,inlineErrorTitle());await page.locator("[data-seed-inline-error]").waitFor();
+}),browserBudget);

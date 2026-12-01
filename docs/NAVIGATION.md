@@ -1535,3 +1535,10 @@ a scan. Opening a peer link subscribes to that peer’s index through polling.
 
 Run `bun test tests/navigation-browser.test.ts --test-name-pattern 'Data |primary links'`
 after a production build.
+
+The desktop activity bar and mobile navigation expose native links. Copying a
+destination or opening it in a new tab preserves the current view. Keyboard
+focus can move from a Seed or Sessions error popover onto a route link.
+Following the link adds one history entry, so Back returns to the open error.
+Run the `primary navigation exposes` and `Seed outside navigation` browser
+cases to repeat these checks.

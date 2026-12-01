@@ -1046,3 +1046,20 @@ test("Data ignores an older denied location read after switching machines",async
   const shared=page.url();release();await settle();
   expect(page.url()).toBe(shared);expect(await page.title()).toBe("/other · Data · Peer B · Cyberdeck");
 },45000);
+
+test("primary navigation exposes native links on desktop and mobile, including opening a new tab",async()=>{
+  await go("controls");await title("Controls · Cyberdeck");
+  const source=page.url(),length=await page.evaluate(()=>history.length);
+  const projects=page.getByTestId("nav-projects");
+  expect(await projects.getAttribute("href")).toBe("#/projects");
+  expect(await page.getByTestId("nav-controls").getAttribute("aria-current")).toBe("page");
+  const opened=page.context().waitForEvent("page");
+  await projects.click({modifiers:["ControlOrMeta"]});const tab=await opened;
+  try {await tab.getByTestId("nav-projects").waitFor();expect(new URL(tab.url()).hash.startsWith("#/projects")).toBe(true);} finally {await tab.close();}
+  expect(page.url()).toBe(source);expect(await page.evaluate(()=>history.length)).toBe(length);
+  await page.setViewportSize({width:390,height:820});
+  const data=page.getByTestId("mnav-data");expect(await data.getAttribute("href")).toBe("#/data");
+  await data.click();await title("Data · Cyberdeck");
+  expect(await data.getAttribute("aria-current")).toBe("page");
+  await page.goBack();await title("Controls · Cyberdeck");expect(page.url()).toBe(source);
+},45000);

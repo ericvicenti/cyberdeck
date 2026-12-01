@@ -1,5 +1,5 @@
 diff --git a/chunks/index-ZHWGA37c.js b/chunks/index-ZHWGA37c.js
-index 46d2a63..f3217b1 100644
+index 46d2a63..c9626ce 100644
 --- a/chunks/index-ZHWGA37c.js
 +++ b/chunks/index-ZHWGA37c.js
 @@ -21335,10 +21335,15 @@ const hue = [
@@ -1388,16 +1388,24 @@ index 46d2a63..f3217b1 100644
        const o = i.parentRunId;
        if (!o) return !1;
        if (o === t) return !0;
-@@ -74769,6 +75322,8 @@ function SBe(e) {
+@@ -74769,6 +75322,16 @@ function SBe(e) {
    const t = /workflow\.js:(\d+)/.exec(e);
    return t ? Number(t[1]) : void 0;
  }
 +const SeedRunNavigation = pe.createContext(null);
 +const SeedWorkflowNavigation = pe.createContext(null);
++// A same-document route link owns its click. Moving focus to the link
++// must not push a separate dismissal, including keyboard and modified clicks.
++function seedOutsideRouteLink(event) {
++  const target = event.detail.originalEvent.target;
++  const link = target instanceof Element ? target.closest("a[href]") : null;
++  return link && link.origin === location.origin && link.pathname === location.pathname &&
++    link.search === location.search && link.hash.startsWith("#/");
++}
  function c_({
    run: e,
    error: t,
-@@ -74776,18 +75331,52 @@ function c_({
+@@ -74776,18 +75339,53 @@ function c_({
    renderToolPart: r,
    onOpen: i
  }) {
@@ -1421,7 +1429,8 @@ index 46d2a63..f3217b1 100644
 +    outsideClick.current = null;
 +  }, [inlineOwned, isOpen, inlineId, workflowToken]);
 +  const interactOutside = event => {
-+    if ((!inlineOwned && !workflow) || !isOpen) return;
++    if ((!inlineOwned && !workflow && !owned) || !isOpen) return;
++    if (seedOutsideRouteLink(event)) { event.preventDefault(); return; }
 +    if (event.detail.originalEvent.type !== "pointerdown") {
 +      if (outsideClick.current) event.preventDefault();
 +      return;
@@ -1452,7 +1461,7 @@ index 46d2a63..f3217b1 100644
          className: "text-destructive hover:bg-destructive/10 min-w-0 flex-1 cursor-pointer truncate rounded px-0.5 text-left text-[10px] underline decoration-dotted underline-offset-2",
          onClick: (l) => l.stopPropagation(),
          onKeyDown: (l) => {
-@@ -74800,9 +75389,13 @@ function c_({
+@@ -74800,9 +75398,13 @@ function c_({
        _d,
        {
          align: "end",
@@ -1466,7 +1475,7 @@ index 46d2a63..f3217b1 100644
            /* @__PURE__ */ A("div", { className: "flex min-w-0 items-center justify-between gap-2", children: [
              /* @__PURE__ */ f("span", { className: "min-w-0 truncate text-xs font-medium", children: Jr(e) }),
              /* @__PURE__ */ f("span", { className: "text-destructive bg-destructive/10 flex-none rounded-full px-1.5 py-0.5 font-mono text-[10px]", children: t.code })
-@@ -74957,7 +75550,9 @@ function u_({
+@@ -74957,7 +75559,9 @@ function u_({
    onOpenSession: a,
    onCancelRun: l,
    cancelPending: c,
@@ -1477,7 +1486,7 @@ index 46d2a63..f3217b1 100644
  }) {
    const u = Tr(t.status), h = u ? "run-finished" : "live", m = qRe(), p = (T) => m({ runId: T.id, sessionId: T.sessionId, agentId: T.agentId, serverUrl: e }), g = (T) => T.sessionId && a ? () => a(T.sessionId, T.agentId) : void 0, { childrenByStep: y, unattachedChildren: v } = Ce(() => {
      const T = /* @__PURE__ */ new Map();
-@@ -74993,8 +75588,25 @@ function u_({
+@@ -74993,8 +75597,25 @@ function u_({
        onCancel: l ? () => l(T.id) : void 0,
        cancelPending: c
      }
@@ -1505,7 +1514,7 @@ index 46d2a63..f3217b1 100644
      r?.steps.length || v.length ? /* @__PURE__ */ A("div", { className: "flex min-w-0 flex-col gap-0.5", children: [
        (r?.steps ?? []).flatMap((T) => {
          const O = y.get(T.id) ?? [], M = O.length > 1, U = M ? void 0 : O[0], F = M ? O : [];
-@@ -75023,12 +75635,14 @@ function u_({
+@@ -75023,12 +75644,14 @@ function u_({
        }),
        v.map((T) => /* @__PURE__ */ f(pe.Fragment, { children: k(T) }, T.id))
      ] }) : null,
@@ -1521,7 +1530,7 @@ index 46d2a63..f3217b1 100644
            className: "text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-[11px]",
            onClick: () => E(!C),
            children: [
-@@ -75038,7 +75652,7 @@ function u_({
+@@ -75038,7 +75661,7 @@ function u_({
            ]
          }
        ),
@@ -1530,7 +1539,7 @@ index 46d2a63..f3217b1 100644
      ] }) : null
    ] });
  }
-@@ -75114,9 +75728,16 @@ const uK = pe.memo(function({
+@@ -75114,9 +75737,16 @@ const uK = pe.memo(function({
    accountUid: s,
    agentId: o
  }) {
@@ -1550,7 +1559,7 @@ index 46d2a63..f3217b1 100644
    );
    return /* @__PURE__ */ f(CP.Provider, { value: p, children: /* @__PURE__ */ A("div", { className: "group/message my-1.5", "data-message-kind": c ? "system" : d ? "user" : "assistant", children: [
      c ? /* @__PURE__ */ f(
-@@ -75146,6 +75767,7 @@ const uK = pe.memo(function({
+@@ -75146,6 +75776,7 @@ const uK = pe.memo(function({
          rawMarkdownButton: u ? /* @__PURE__ */ f(_I, { onClick: () => l(!0) }) : null
        }
      ),
@@ -1558,7 +1567,7 @@ index 46d2a63..f3217b1 100644
      t.errorMessage ? /* @__PURE__ */ f(m_, { message: t.errorMessage, className: "mt-1" }) : null,
      u ? /* @__PURE__ */ f(ya, { open: a, onOpenChange: l, children: /* @__PURE__ */ A(va, { className: "w-full max-w-2xl", children: [
        /* @__PURE__ */ A(Ad, { children: [
-@@ -75309,8 +75931,18 @@ function _Be({
+@@ -75309,8 +75940,18 @@ function _Be({
    agentId: s,
    sessionId: o
  }) {
@@ -1579,7 +1588,7 @@ index 46d2a63..f3217b1 100644
      y.length ? /* @__PURE__ */ f("div", { children: y.map((x, w) => {
        const I = a ? oDe(x, e[e.indexOf(x) - 1]) : void 0;
        return /* @__PURE__ */ A(fT, { children: [
-@@ -75334,6 +75966,7 @@ function _Be({
+@@ -75334,6 +75975,7 @@ function _Be({
          type: "button",
          "aria-expanded": a,
          title: a ? "Hide tool calls" : "Show all tool calls",
@@ -1587,7 +1596,7 @@ index 46d2a63..f3217b1 100644
          onClick: () => l((x) => !x),
          className: "text-muted-foreground hover:text-foreground hover:bg-muted/60 my-2 flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs select-none",
          children: [
-@@ -75366,7 +75999,7 @@ function OBe({ durationMs: e, first: t }) {
+@@ -75366,7 +76008,7 @@ function OBe({ durationMs: e, first: t }) {
    );
  }
  function RBe({ item: e }) {
@@ -1596,7 +1605,7 @@ index 46d2a63..f3217b1 100644
    return /* @__PURE__ */ A(
      "div",
      {
-@@ -75408,7 +76041,7 @@ function RBe({ item: e }) {
+@@ -75408,7 +76050,7 @@ function RBe({ item: e }) {
    );
  }
  function DBe({ item: e, serverUrl: t }) {
@@ -1605,7 +1614,7 @@ index 46d2a63..f3217b1 100644
    return /* @__PURE__ */ A(ze, { children: [
      /* @__PURE__ */ f(
        GRe,
-@@ -75424,9 +76057,10 @@ function DBe({ item: e, serverUrl: t }) {
+@@ -75424,9 +76066,10 @@ function DBe({ item: e, serverUrl: t }) {
  function MBe({
    item: e,
    open: t,
@@ -1618,7 +1627,7 @@ index 46d2a63..f3217b1 100644
    return /* @__PURE__ */ f(ya, { open: t, onOpenChange: n, children: /* @__PURE__ */ A(va, { className: "max-h-[85vh] w-[min(44rem,calc(100vw-2rem))]", children: [
      /* @__PURE__ */ A(Ad, { children: [
        /* @__PURE__ */ A(Ut, { children: [
-@@ -75451,11 +76085,13 @@ function MBe({
+@@ -75451,11 +76094,13 @@ function MBe({
        ] }) : null,
        /* @__PURE__ */ A("div", { className: "space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Call" }),
@@ -1634,7 +1643,7 @@ index 46d2a63..f3217b1 100644
        ] })
      ] })
    ] }) });
-@@ -75481,7 +76117,17 @@ function m_({
+@@ -75481,7 +76126,17 @@ function m_({
    );
  }
  function BBe(e, t) {
@@ -1653,7 +1662,7 @@ index 46d2a63..f3217b1 100644
    return Ce(() => !t.blocks?.length || Object.keys(i).length === 0 ? t.blocks : dK(t.blocks, i), [t.blocks, i]);
  }
  function dK(e, t) {
-@@ -75497,7 +76143,36 @@ function dK(e, t) {
+@@ -75497,7 +76152,37 @@ function dK(e, t) {
    });
  }
  function LBe({ lines: e }) {
@@ -1670,6 +1679,7 @@ index 46d2a63..f3217b1 100644
 +  // Let the router handle that click before deciding whether to write a close.
 +  const interactOutside = event => {
 +    if (!owned || !open) return;
++    if (seedOutsideRouteLink(event)) { event.preventDefault(); return; }
 +    if (event.detail.originalEvent.type !== "pointerdown") {
 +      if (outsideClick.current) event.preventDefault();
 +      return;
@@ -1691,7 +1701,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ f(Pd, { asChild: !0, children: /* @__PURE__ */ A(
        "button",
        {
-@@ -75510,7 +76185,7 @@ function LBe({ lines: e }) {
+@@ -75510,7 +76195,7 @@ function LBe({ lines: e }) {
          ]
        }
      ) }),
@@ -1700,7 +1710,7 @@ index 46d2a63..f3217b1 100644
        /* @__PURE__ */ f("div", { className: "text-muted-foreground mb-2 text-xs font-medium", children: "Context shared with the agent" }),
        /* @__PURE__ */ f("pre", { className: "bg-muted max-h-64 overflow-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap", children: e.join(`
  `) })
-@@ -75688,17 +76363,435 @@ function qBe({ args: e }) {
+@@ -75688,17 +76373,435 @@ function qBe({ args: e }) {
      ] }, s.label)) })
    ] });
  }
@@ -2139,7 +2149,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ A("div", { className: "grid min-h-0 gap-3", children: [
        /* @__PURE__ */ f(
          f_,
-@@ -75715,12 +76808,12 @@ function hK({
+@@ -75715,12 +76818,12 @@ function hK({
        /* @__PURE__ */ A("div", { className: "min-h-0 space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Input" }),
          /* @__PURE__ */ f("pre", { className: "bg-muted max-h-48 overflow-auto rounded-xl p-3 text-[11px] whitespace-pre-wrap", children: ca(a) }),
@@ -2154,7 +2164,7 @@ index 46d2a63..f3217b1 100644
        ] })
      ] })
    ] }) });
-@@ -76339,11 +77432,28 @@ function f3e({
+@@ -76339,11 +77442,28 @@ function f3e({
    runId: n,
    seed: r
  }) {
@@ -2186,7 +2196,7 @@ index 46d2a63..f3217b1 100644
        u_,
        {
          serverUrl: e,
-@@ -76356,7 +77466,7 @@ function f3e({
+@@ -76356,7 +77476,7 @@ function f3e({
          onOpenSession: (h) => i({ sessionId: h, serverUrl: e }),
          renderToolPart: (h) => /* @__PURE__ */ f(Lg, { item: h, serverUrl: e, accountUid: t, agentId: d.agentId })
        }
@@ -2195,7 +2205,7 @@ index 46d2a63..f3217b1 100644
    ] }) : s.isLoading ? /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[11px]", children: "Loading the child run…" }) : null;
  }
  function kK(e) {
-@@ -76389,7 +77499,7 @@ function Lg({
+@@ -76389,7 +77509,7 @@ function Lg({
    agentId: i,
    sessionId: s
  }) {
@@ -2204,7 +2214,7 @@ index 46d2a63..f3217b1 100644
      n,
      r,
      s,
-@@ -76399,10 +77509,20 @@ function Lg({
+@@ -76399,10 +77519,20 @@ function Lg({
      () => ({ serverUrl: n, accountUid: r, agentId: i, sessionId: s }),
      [n, r, i, s]
    ), z = w && t?.phase === "tool" && (t.toolCallId ? t.toolCallId === e.id : t.toolName === e.name) ? t : void 0, Y = z?.outputTail ? o3e(z.outputTail) : "";
@@ -2226,7 +2236,7 @@ index 46d2a63..f3217b1 100644
          className: Oe(
            "group/toolrow toolrow my-1.5 mr-6 rounded-lg border px-2 py-1.5 text-xs",
            // Consecutive tool rows batch into one block: zero gap at the seam, corners squared,
-@@ -76423,6 +77543,7 @@ function Lg({
+@@ -76423,6 +77553,7 @@ function Lg({
                    {
                      type: "button",
                      title: o ? "Hide tool details" : "Show tool details",
@@ -2234,7 +2244,7 @@ index 46d2a63..f3217b1 100644
                      "aria-expanded": o,
                      onClick: (J) => {
                        J.stopPropagation(), a((Q) => !Q);
-@@ -76486,7 +77607,7 @@ function Lg({
+@@ -76486,7 +77617,7 @@ function Lg({
              }
            ),
            !o && Y ? /* @__PURE__ */ f("pre", { className: "bg-background/60 text-foreground/80 mt-1.5 overflow-hidden rounded-md border p-2 font-mono text-[10px] leading-4 break-all whitespace-pre-wrap", children: Y }) : null,
@@ -2243,7 +2253,7 @@ index 46d2a63..f3217b1 100644
              e.isError && e.result ? /* @__PURE__ */ f("pre", { className: "border-destructive/30 bg-destructive/5 text-destructive max-h-48 overflow-auto rounded-md border p-2 text-[11px] whitespace-pre-wrap", children: e.result }) : null,
              kv(e.name) ? /* @__PURE__ */ f(c3e, { item: e, serverUrl: n, accountUid: r }) : y ? /* @__PURE__ */ f(l3e, { item: e, liveTail: z?.outputTail }) : e.name === "read" && T ? /* @__PURE__ */ f(ZBe, { item: e }) : F?.kind === "write-command" ? /* @__PURE__ */ f(n3e, { item: e }) : e.name === "write" && T ? /* @__PURE__ */ f(e3e, { item: e }) : /* @__PURE__ */ A(ze, { children: [
                E.map((J) => /* @__PURE__ */ A("div", { className: "space-y-1", children: [
-@@ -76503,7 +77624,7 @@ function Lg({
+@@ -76503,7 +77634,7 @@ function Lg({
        }
      ),
      /* @__PURE__ */ f(hK, { item: e, open: l, onOpenChange: c })
@@ -2252,7 +2262,7 @@ index 46d2a63..f3217b1 100644
  }
  function AK({
    item: e,
-@@ -76549,6 +77670,7 @@ function SK() {
+@@ -76549,6 +77680,7 @@ function SK() {
        g && (g.scrollTop = g.scrollHeight);
      });
    }, [u]);
@@ -2260,7 +2270,7 @@ index 46d2a63..f3217b1 100644
    return xe(() => {
      const g = e.current;
      if (!g || !t) return;
-@@ -76556,7 +77678,7 @@ function SK() {
+@@ -76556,7 +77688,7 @@ function SK() {
        a.current && (g.scrollTop = g.scrollHeight);
      });
      return y.observe(t), () => y.disconnect();
@@ -2269,7 +2279,7 @@ index 46d2a63..f3217b1 100644
  }
  const yw = " | ";
  function m3e(e) {
-@@ -77815,7 +78937,7 @@ function FK({
+@@ -77815,7 +78947,7 @@ function FK({
    onOpenSession: o,
    readOnly: a = !1
  }) {
@@ -2278,7 +2288,7 @@ index 46d2a63..f3217b1 100644
      e,
      t,
      u ? d.rootRunId : void 0,
-@@ -77837,7 +78959,8 @@ function FK({
+@@ -77837,7 +78969,8 @@ function FK({
          onOpenSession: o,
          onCancelRun: (x) => c.mutate(x),
          cancelPending: c.isPending,
@@ -2288,7 +2298,7 @@ index 46d2a63..f3217b1 100644
        }
      ) });
    if (!r?.steps.length) return null;
-@@ -77845,13 +78968,20 @@ function FK({
+@@ -77845,13 +78978,20 @@ function FK({
    return v && r.steps.every((x) => x.status === "done" || x.status === "skipped") ? null : /* @__PURE__ */ f(GF, { compact: i, children: /* @__PURE__ */ f(qK, { compact: i, children: /* @__PURE__ */ f(zK, { plan: r, compact: i, settle: v ? "idle" : "live" }) }) });
  }
  function $K({
@@ -2310,7 +2320,7 @@ index 46d2a63..f3217b1 100644
    return d ? (
      // Same shell as the pinned card: this IS that card, frozen where the run finished.
      /* @__PURE__ */ f("div", { className: "border-border bg-card mr-6 flex flex-col gap-2 rounded-lg border p-2.5", children: /* @__PURE__ */ f(
-@@ -77866,7 +78996,8 @@ function $K({
+@@ -77866,7 +79006,8 @@ function $K({
          onOpenSession: i,
          onCancelRun: (h) => o.mutate(h),
          cancelPending: o.isPending,
@@ -2320,7 +2330,7 @@ index 46d2a63..f3217b1 100644
        }
      ) })
    ) : s.isLoading ? /* @__PURE__ */ f("div", { className: "flex py-1", children: /* @__PURE__ */ f(b_, {}) }) : null;
-@@ -77876,15 +79007,31 @@ function UK({
+@@ -77876,15 +79017,31 @@ function UK({
    accountUid: t,
    run: n,
    childRuns: r,
@@ -2354,7 +2364,7 @@ index 46d2a63..f3217b1 100644
    const [h, m] = ee(!1), p = Tr(n.status), g = n.status === "waiting", y = i.progress[n.id], v = (n.usage?.total ?? 0) + (n.usage?.children?.total ?? 0), x = !!s?.steps.length && s.steps.every((T) => T.status === "done" || T.status === "failed" || T.status === "skipped"), w = u && (n.status === "succeeded" || x && n.status !== "failed" && n.status !== "canceled" && !g), I = !p && !w && !d, k = r.filter((T) => T.status === "failed" || T.status === "canceled").length, S = Ce(() => {
      const T = n.error?.callSeq;
      if (typeof T == "number")
-@@ -77908,11 +79055,16 @@ function UK({
+@@ -77908,11 +79065,16 @@ function UK({
        onOpenSession: a,
        onCancelRun: d ? void 0 : l,
        cancelPending: c,
@@ -2373,7 +2383,7 @@ index 46d2a63..f3217b1 100644
        I ? /* @__PURE__ */ f(ji, { className: "text-muted-foreground size-3.5 flex-none animate-spin" }) : null,
        /* @__PURE__ */ f("span", { className: "min-w-0 flex-1 truncate text-xs font-medium", title: E, children: E }),
        /* @__PURE__ */ A("span", { className: "flex flex-none items-center gap-1.5", children: [
-@@ -77970,7 +79122,7 @@ function UK({
+@@ -77970,7 +79132,7 @@ function UK({
          }
        ) }) : null
      ] }) : null,
@@ -2382,7 +2392,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ A("div", { className: "border-border flex items-center gap-2 border-t pt-1", children: [
        /* @__PURE__ */ f(
          "span",
-@@ -77987,7 +79139,7 @@ function UK({
+@@ -77987,7 +79149,7 @@ function UK({
          " tokens"
        ] }) : null
      ] })
@@ -2391,7 +2401,7 @@ index 46d2a63..f3217b1 100644
  }
  function N3e(e) {
    const t = e.entry, n = `${e.runId}:${e.seq}`;
-@@ -78014,11 +79166,52 @@ function N3e(e) {
+@@ -78014,11 +79176,52 @@ function N3e(e) {
      entry: e
    } : null;
  }
@@ -2449,7 +2459,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ A(
        "button",
        {
-@@ -78033,19 +79226,31 @@ function P3e({ journal: e }) {
+@@ -78033,19 +79236,31 @@ function P3e({ journal: e }) {
          ]
        }
      ),
@@ -2483,7 +2493,7 @@ index 46d2a63..f3217b1 100644
    return /* @__PURE__ */ A("div", { children: [
      /* @__PURE__ */ f(
        "button",
-@@ -78053,6 +79258,7 @@ function _3e({ line: e }) {
+@@ -78053,6 +79268,7 @@ function _3e({ line: e }) {
          type: "button",
          "aria-expanded": t,
          title: t ? "Hide full entry" : "Show full entry",
@@ -2491,7 +2501,7 @@ index 46d2a63..f3217b1 100644
          className: `hover:bg-muted block w-full truncate rounded px-0.5 text-left ${r}`,
          onClick: () => n((i) => !i),
          children: e.text
-@@ -78061,34 +79267,48 @@ function _3e({ line: e }) {
+@@ -78061,34 +79277,48 @@ function _3e({ line: e }) {
      t ? /* @__PURE__ */ f("pre", { className: "bg-background/80 my-0.5 max-h-40 overflow-auto rounded border p-1.5 whitespace-pre-wrap", children: JSON.stringify(e.entry.entry, null, 2) }) : null
    ] });
  }
@@ -2568,7 +2578,7 @@ index 46d2a63..f3217b1 100644
  }
  function qK({ children: e, compact: t }) {
    const n = ge(null), r = ge(null), [i, s] = ee({ top: !1, bottom: !1 }), o = it(() => {
-@@ -78400,8 +79620,11 @@ function jK({
+@@ -78400,8 +79630,11 @@ function jK({
    onOpenTrigger: s,
    agentName: o,
    activity: a,
@@ -2581,7 +2591,7 @@ index 46d2a63..f3217b1 100644
    const c = e.title || "Untitled session", d = ga(new Date(e.updatedAt)), u = a ? /* @__PURE__ */ f(pw, { tone: a.tone, label: a.label, className: l ? "size-2" : void 0 }) : /* @__PURE__ */ f(gw, { status: e.status, className: l ? "size-2" : void 0 }), h = e.startedByTrigger ? /* @__PURE__ */ A(
      "button",
      {
-@@ -78415,13 +79638,14 @@ function jK({
+@@ -78415,13 +79648,14 @@ function jK({
          e.startedByTrigger.triggerName
        ]
      }
@@ -2598,7 +2608,7 @@ index 46d2a63..f3217b1 100644
        onOpenSession: i
      }
    ) }) : null;
-@@ -78507,13 +79731,18 @@ function x_({
+@@ -78507,13 +79741,18 @@ function x_({
    compact: l = !1,
    showAgentName: c = !0,
    readState: d,
@@ -2619,7 +2629,7 @@ index 46d2a63..f3217b1 100644
      y ? /* @__PURE__ */ f(W, { size: l ? "sm" : void 0, color: "muted", className: l ? "px-2 py-1" : void 0, children: "Loading sessions…" }) : null,
      o.map((v) => /* @__PURE__ */ f(
        On,
-@@ -78535,6 +79764,7 @@ function x_({
+@@ -78535,6 +79774,7 @@ function x_({
          serverUrl: v,
          accountUid: t,
          compact: l,
@@ -2627,7 +2637,7 @@ index 46d2a63..f3217b1 100644
          agentName: c ? w?.definition.name || x.agentId : void 0,
          activity: d ? LMe(x, v, d, w?.activity) : void 0,
          onOpen: (I) => g({ serverUrl: v, agentId: x.agentId, sessionId: x.id }, I),
-@@ -78549,6 +79779,7 @@ function x_({
+@@ -78549,6 +79789,7 @@ function x_({
        },
        `${v}:${x.id}`
      )) }),
@@ -2635,7 +2645,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ f("div", { ref: p, "aria-hidden": "true", className: "h-px" }),
      i && e.length ? /* @__PURE__ */ f(W, { size: "sm", color: "muted", className: "text-center", children: "Loading more…" }) : null
    ] });
-@@ -85436,6 +86667,14 @@ function z5e({
+@@ -85436,6 +86677,14 @@ function z5e({
      G ? void 0 : k ?? void 0
    ), ye = m?.data?.totals, Ne = Ot(J5e), de = Ot(V5e), ce = ge(null), ae = ge(null), Pe = ge({ tree: l?.treeScrollTop ?? 0, file: l?.fileScrollTop ?? 0 }), He = ge(null), q = ge({ selectedPath: k, expandedDirs: c });
    q.current = { selectedPath: k, expandedDirs: c };
@@ -2650,7 +2660,7 @@ index 46d2a63..f3217b1 100644
    function N() {
      U5e(e, n, {
        selectedPath: q.current.selectedPath,
-@@ -86747,11 +87986,23 @@ function a$e({
+@@ -86747,11 +87996,23 @@ function a$e({
    triggerId: r,
    memoryPath: i
  }) {
@@ -2676,7 +2686,7 @@ index 46d2a63..f3217b1 100644
    const F = m.data?.agent.accessRole ?? "owner", B = tx(F), z = Ly(F), Y = F === "owner", [J, Q] = ee(""), [R, X] = ee(""), [re, L] = ee(""), [ie, ue] = ee(void 0), [le, G] = ee(void 0), [te, ye] = ee([]), Ne = FP(u, s, R, e), de = T.data?.find((Se) => Se.name === R)?.type, [ce, ae] = ee([]), [Pe, He] = ee(0), [q, N] = ee(!1), [_, H] = ee(!1), [V, se] = ee("idle"), [Z, De] = ee("idle"), rt = ge(0), ut = ge(0), oe = ge(null), be = ge(null), We = ge(null);
    xe(() => {
      n !== "sessions" || !u || _K(u, e, null);
-@@ -86947,11 +88198,14 @@ function a$e({
+@@ -86947,11 +88208,14 @@ function a$e({
              U.content,
              D.content,
              n === "sessions" ? /* @__PURE__ */ f("section", { className: "flex min-h-0 flex-1 flex-col", children: /* @__PURE__ */ A("div", { className: "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1", children: [
@@ -2692,7 +2702,7 @@ index 46d2a63..f3217b1 100644
                    serverUrl: u,
                    accountUid: s,
                    onOpen: (at) => l({ key: "agent-session", agentId: e, sessionId: Se.id, serverUrl: u }, at),
-@@ -86969,14 +88223,14 @@ function a$e({
+@@ -86969,14 +88233,14 @@ function a$e({
                  },
                  Se.id
                )),
@@ -2709,7 +2719,7 @@ index 46d2a63..f3217b1 100644
                    },
                    children: p.isFetchingNextPage ? "Loading…" : "Load more"
                  }
-@@ -88824,7 +90078,7 @@ function O$e() {
+@@ -88824,7 +90088,7 @@ function O$e() {
  }
  function R$e({ selectedAccountId: e }) {
    V0();
@@ -2718,7 +2728,7 @@ index 46d2a63..f3217b1 100644
      () => r.flatMap(
        (O, M) => (s[M]?.data || []).map((U) => ({ ...U, serverUrl: O }))
      ),
-@@ -88839,7 +90093,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88839,7 +90103,7 @@ function R$e({ selectedAccountId: e }) {
        (O) => !m.some((M) => M.serverUrl === O.serverUrl && M.id === O.agent.id)
      ),
      [m, g.agents]
@@ -2727,7 +2737,7 @@ index 46d2a63..f3217b1 100644
      const O = new Set(v.entries.map((U) => `${U.serverUrl}:${U.session.id}`)), M = g.sessions.filter((U) => !O.has(`${U.serverUrl}:${U.session.id}`));
      return M.length ? [...v.entries, ...M].sort((U, F) => F.session.updatedAt - U.session.updatedAt) : v.entries;
    }, [v.entries, g.sessions]), w = v.isLoading || g.isLoading && !x.length, I = Ce(
-@@ -88904,11 +90158,11 @@ function R$e({ selectedAccountId: e }) {
+@@ -88904,11 +90168,11 @@ function R$e({ selectedAccountId: e }) {
                            /* @__PURE__ */ f(u2, {}),
                            "Open Server"
                          ] }),
@@ -2741,7 +2751,7 @@ index 46d2a63..f3217b1 100644
                            /* @__PURE__ */ f(p2, {}),
                            "Providers"
                          ] })
-@@ -88944,8 +90198,6 @@ function R$e({ selectedAccountId: e }) {
+@@ -88944,8 +90208,6 @@ function R$e({ selectedAccountId: e }) {
              ] })
            ] }),
            r.map((O) => /* @__PURE__ */ f(B$e, { serverUrl: O, selectedAccountId: e }, O)),
@@ -2750,7 +2760,7 @@ index 46d2a63..f3217b1 100644
            d.content,
            u.content,
            p.length ? /* @__PURE__ */ A("section", { className: "flex flex-col gap-3", children: [
-@@ -88963,6 +90215,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88963,6 +90225,7 @@ function R$e({ selectedAccountId: e }) {
                `${O.serverUrl}:${O.agentId}`
              )) })
            ] }) : null,
@@ -2758,7 +2768,7 @@ index 46d2a63..f3217b1 100644
            D ? (
              // Nothing to list and nobody to talk to yet: the page's one job is getting a first agent.
              /* @__PURE__ */ f(
-@@ -88997,6 +90250,9 @@ function R$e({ selectedAccountId: e }) {
+@@ -88997,6 +90260,9 @@ function R$e({ selectedAccountId: e }) {
                  hasNextPage: v.hasNextPage,
                  isFetchingNextPage: v.isFetchingNextPage,
                  fetchNextPage: v.fetchNextPage,
@@ -2768,7 +2778,7 @@ index 46d2a63..f3217b1 100644
                  problems: E,
                  emptyText: r.length ? "No sessions yet. Start one below." : "No sessions yet."
                }
-@@ -89087,7 +90343,10 @@ function $$e({
+@@ -89087,7 +90353,10 @@ function $$e({
    routeAgentId: n,
    selectedAccountId: r
  }) {
@@ -2780,7 +2790,7 @@ index 46d2a63..f3217b1 100644
      const k = u?.error?.callSeq;
      if (!(!u || typeof k != "number"))
        return l_(d.journal.filter((S) => S.runId === u.id)).find(
-@@ -89103,7 +90362,33 @@ function $$e({
+@@ -89103,7 +90372,33 @@ function $$e({
        return k ? `${r_(k)} tokens` : null;
      })()
    ].filter(Boolean).join(" · ") : "";
@@ -2815,7 +2825,7 @@ index 46d2a63..f3217b1 100644
      /* @__PURE__ */ f(
        v_,
        {
-@@ -89170,6 +90455,11 @@ function $$e({
+@@ -89170,6 +90465,11 @@ function $$e({
            renderToolPart: w
          }
        ) }) : null,
@@ -2827,7 +2837,7 @@ index 46d2a63..f3217b1 100644
        /* @__PURE__ */ f(d_, { run: u, serverUrl: o, accountUid: r }),
        /* @__PURE__ */ f("section", { className: "border-border bg-card flex flex-col gap-2 rounded-lg border p-3", children: /* @__PURE__ */ f(
          u_,
-@@ -89180,16 +90470,18 @@ function $$e({
+@@ -89180,16 +90480,18 @@ function $$e({
            plan: u.plan,
            journal: d.journal,
            liveState: d,
@@ -2849,7 +2859,7 @@ index 46d2a63..f3217b1 100644
  }
  function U$e({ error: e, onRetry: t, retryPending: n }) {
    const r = si(e, { failed: "Couldn’t load this run" });
-@@ -89222,9 +90514,10 @@ function J$e() {
+@@ -89222,9 +90524,10 @@ function J$e() {
  }
  function H$e({ routeServerUrl: e, selectedAccountId: t }) {
    V0();
@@ -2862,7 +2872,7 @@ index 46d2a63..f3217b1 100644
      serverUrl: g.serverUrl,
      notice: si(g.error, { failed: "Couldn’t load sessions" }),
      refetch: g.refetch,
-@@ -89264,7 +90557,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89264,7 +90567,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -2871,7 +2881,7 @@ index 46d2a63..f3217b1 100644
                children: [
                  /* @__PURE__ */ f(Bz, { className: "size-4" }),
                  "Accounts"
-@@ -89276,7 +90569,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89276,7 +90579,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -2880,7 +2890,7 @@ index 46d2a63..f3217b1 100644
                children: [
                  /* @__PURE__ */ f(p2, { className: "size-4" }),
                  "Providers"
-@@ -89285,8 +90578,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89285,8 +90588,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            )
          ] })
        ] }),
@@ -2890,7 +2900,7 @@ index 46d2a63..f3217b1 100644
        l.content,
        s.isError ? /* @__PURE__ */ f(
          z$e,
-@@ -89308,6 +90600,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89308,6 +90610,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            hasNextPage: d.hasNextPage,
            isFetchingNextPage: d.isFetchingNextPage,
            fetchNextPage: d.fetchNextPage,
@@ -2900,7 +2910,7 @@ index 46d2a63..f3217b1 100644
            problems: u,
            emptyText: s.data?.length ? "No sessions on this server yet. Start one below." : "No sessions on this server yet."
          }
-@@ -89330,9 +90625,13 @@ function j$e({
+@@ -89330,9 +90635,13 @@ function j$e({
    routeServerUrl: t,
    routeAgentId: n
  }) {
@@ -2917,7 +2927,7 @@ index 46d2a63..f3217b1 100644
    UQ(o, e, qQ(a.data?.events));
    const v = Zu(
      o,
-@@ -89345,37 +90644,57 @@ function j$e({
+@@ -89345,37 +90654,57 @@ function j$e({
      r,
      r ? `account/${r}` : void 0
    );
@@ -2984,7 +2994,7 @@ index 46d2a63..f3217b1 100644
      (Z) => i({ key: "agent-session", agentId: l, sessionId: Z, serverUrl: o }),
      [l, i, o]
    ), He = HV({
-@@ -89416,9 +90735,11 @@ function j$e({
+@@ -89416,9 +90745,11 @@ function j$e({
    }, [D, T, w]), xe(() => {
      E.resetToBottom();
    }, [e]), xe(() => {
@@ -2999,7 +3009,7 @@ index 46d2a63..f3217b1 100644
    function N() {
      if (!a.data) return;
      const Z = a.data.session;
-@@ -89531,13 +90852,19 @@ function j$e({
+@@ -89531,13 +90862,19 @@ function j$e({
              {
                align: "end",
                menuItems: [
@@ -3020,7 +3030,7 @@ index 46d2a63..f3217b1 100644
                      Z && (navigator.clipboard?.writeText(Z), we.success("Session URL copied"));
                    }
                  },
-@@ -89593,19 +90920,39 @@ function j$e({
+@@ -89593,19 +90930,39 @@ function j$e({
            "div",
            {
              ref: E.containerRef,
@@ -3062,7 +3072,7 @@ index 46d2a63..f3217b1 100644
                        serverUrl: o,
                        agentId: l,
                        accountUid: r,
-@@ -89620,7 +90967,7 @@ function j$e({
+@@ -89620,7 +90977,7 @@ function j$e({
                  Z.key
                )),
                x ? /* @__PURE__ */ f(K$e, { text: x }) : null,
@@ -3071,7 +3081,7 @@ index 46d2a63..f3217b1 100644
                  // Hidden while a thinking line or a pending tool row is showing its own live
                  // status, to avoid two spinners. A queued run, or one parked on children, has no
                  // live status anywhere else.
-@@ -89765,6 +91112,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89765,6 +91122,8 @@ const K$e = pe.memo(function({ text: t }) {
    return /* @__PURE__ */ f(h_, { parts: n, isStreaming: !0 });
  }), G$e = pe.memo(function({
    row: t,
@@ -3080,7 +3090,7 @@ index 46d2a63..f3217b1 100644
    serverUrl: n,
    agentId: r,
    accountUid: i,
-@@ -89779,6 +91128,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89779,6 +91138,7 @@ const K$e = pe.memo(function({ text: t }) {
      {
        context: t.context,
        instructions: t.instructions,
@@ -3088,7 +3098,7 @@ index 46d2a63..f3217b1 100644
        serverUrl: n,
        agentId: r
      }
-@@ -89798,6 +91148,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89798,6 +91158,7 @@ const K$e = pe.memo(function({ text: t }) {
        serverUrl: n,
        accountUid: i,
        runId: t.run.id,
@@ -3096,7 +3106,7 @@ index 46d2a63..f3217b1 100644
        plan: t.plan,
        onOpenSession: c
      }
-@@ -89805,6 +91156,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89805,6 +91166,8 @@ const K$e = pe.memo(function({ text: t }) {
      KV,
      {
        id: "continuation-handoff",

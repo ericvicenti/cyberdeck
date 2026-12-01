@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type MouseEvent } from "react";
 import { refreshRouteTitle, routeHash } from "./lib/navigation";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { parseHash, navigate, api, type Route } from "./lib/api";
@@ -44,6 +44,12 @@ const NAV = [
   { view: "cmux", label: "cmux", icon: GridIcon },
   { view: "cloud", label: "Cloud", icon: CloudIcon },
 ];
+
+function followView(event: MouseEvent<HTMLAnchorElement>, view: string) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(view);
+}
 
 /** The shell: title bar, activity bar, the view, the prompt bar, the status bar. There is no
  *  page-wide machine selection: the fleet is one place. Views that span machines ask every node
@@ -142,9 +148,11 @@ export function App() {
         {/* activity bar (desktop) */}
         <aside className="hud-chrome hidden w-12 shrink-0 flex-col items-center gap-1 border-r py-2 sm:flex">
           {NAV.map((item) => (
-            <button
+            <a
               key={item.view}
-              onClick={() => navigate(item.view)}
+              href={routeHash(item.view)}
+              aria-current={route.view === item.view ? "page" : undefined}
+              onClick={event => followView(event, item.view)}
               title={item.label}
               data-testid={`nav-${item.view}`}
               className={`relative flex h-10 w-10 items-center justify-center rounded-sm transition-colors ${
@@ -153,7 +161,7 @@ export function App() {
             >
               {isActive(item.view) && <span className="absolute left-0 top-2 h-6 w-0.5 rounded bg-sky-400 shadow-[0_0_8px_#22d3ee]" />}
               <item.icon size={20} />
-            </button>
+            </a>
           ))}
         </aside>
 
@@ -188,9 +196,11 @@ export function App() {
       {/* bottom nav (mobile) */}
       <nav className="hud-chrome flex shrink-0 overflow-x-auto border-t pb-[env(safe-area-inset-bottom)] sm:hidden">
         {NAV.map((item) => (
-          <button
+          <a
             key={item.view}
-            onClick={() => navigate(item.view)}
+            href={routeHash(item.view)}
+            aria-current={route.view === item.view ? "page" : undefined}
+            onClick={event => followView(event, item.view)}
             data-testid={`mnav-${item.view}`}
             className={`flex min-w-20 flex-1 flex-col items-center gap-0.5 py-2 text-[9px] uppercase tracking-wider ${
               isActive(item.view) ? "neon" : "text-zinc-500"
@@ -198,7 +208,7 @@ export function App() {
           >
             <item.icon size={20} />
             {item.label}
-          </button>
+          </a>
         ))}
       </nav>
     </div>

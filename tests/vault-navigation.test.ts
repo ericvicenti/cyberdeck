@@ -14,7 +14,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     requests.push(req.method + " " + path);
     if (req.method !== "GET") return new Response("No mutations", { status: 405 });
     if (path === "/api/auth/whoami") return Response.json({ method: "none" });
-    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [] });
+    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [{ id: "fixture-peer", name: "Fixture peer", online: true }] });
     if (path === "/api/applications") return Response.json({ applications: [] });
     if (path === "/api/vimm/home") return Response.json({ shelves: [{ title: "Fixture games", system: "NES", games: [game, otherGame] }] });
     if (path === "/api/vimm/catalog") return Response.json({ games: [game, otherGame], page: 1, pages: 1 });

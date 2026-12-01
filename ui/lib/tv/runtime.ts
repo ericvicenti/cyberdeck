@@ -725,6 +725,10 @@ export function installTVInput(
     }
   }
   const onKey = (e: KeyboardEvent) => {
+    // A keyboard-focused link follows the browser's native activation path.
+    // The gamepad and kiosk continue to use their scoped focus controller.
+    if (!options.kiosk && e.key === "Enter" &&
+        document.activeElement instanceof HTMLAnchorElement && document.activeElement.hasAttribute("href")) return;
     // Physical text editing belongs to the field, including Enter and editor shortcuts.
     if (document.documentElement.dataset.inputMode === "keyboard" &&
         editable(document.activeElement as HTMLElement) && e.key !== "Escape") return;
