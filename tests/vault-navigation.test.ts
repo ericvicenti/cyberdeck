@@ -90,7 +90,10 @@ test("Vault keeps the real emulator through apps, primary views, node URLs and b
   expect(await frame.evaluate(()=>(window as any).navigationProof)).toBe(proof);
   expect(await page.locator(".vault-player-frame").count()).toBe(1);
   // Saving proves the retained core remains responsive, with its original state.
-  await page.keyboard.press("Escape");await page.getByRole("button",{name:"Save progress",exact:true}).click();
+  // Chromium may have reopened the menu when leaving fullscreen during Back.
+  const save = page.getByRole("button", { name: "Save progress", exact: true });
+  if (!await save.isVisible()) await page.keyboard.press("Escape");
+  await save.click();
   await page.getByText("Progress saved in this browser",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Save & exit",exact:true}).click();
   await page.locator(".vault-player-dialog").waitFor({state:"detached"});
