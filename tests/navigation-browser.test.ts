@@ -971,3 +971,78 @@ test("Files keeps denied peer tree and search reads in their panels after reload
   await page.goBack();
   await title("Folder unavailable · ~/Library · Files · Peer B · Cyberdeck");
 });
+
+test("primary links drop unused parameters and preserve first-value filters on reload and history", async () => {
+  await go("controls?q=ghost&node=peer-a&junk=yes");
+  await title("Controls · Cyberdeck"); expect(new URL(page.url()).hash).toBe("#/controls");
+  await page.evaluate(() => location.hash="#/services?host=missing&host=Test&node=peer-a&service=worker&junk=1");
+  await title("Host not found · Services · Cyberdeck");
+  expect(new URL(page.url()).hash).toBe("#/services?host=missing&svc=worker");
+  await page.goBack();await title("Controls · Cyberdeck");await page.goForward();
+  await page.reload();await title("Host not found · Services · Cyberdeck");
+  await go("projects?p=missing&p=other&node=peer-a");
+  await title("Project not found · Cyberdeck");expect(new URL(page.url()).hash).toBe("#/projects?p=missing");
+  await go("fleet?node=peer-a&q=ghost");await title("Home · Cyberdeck");expect(new URL(page.url()).hash).toBe("#/fleet");
+}, 45000);
+
+test("Data restores machine, location and query through history, new tabs and missing locations", async () => {
+  await go("data?node=peer-a&node=peer-b&root=%2Fother&root=bad&q=repo&junk=yes");
+  await title("repo · /other · Data · Peer A · Cyberdeck");const shared=page.url();
+  expect(new URL(shared).hash).toBe("#/data?node=peer-a&q=repo&root=%2Fother");
+  await page.getByTestId("data-table").getByText("cache",{exact:true}).first().waitFor();
+  expect(await page.getByTestId("data-node").inputValue()).toBe("peer-a");
+  await page.reload();await title("repo · /other · Data · Peer A · Cyberdeck");
+  const tab=await browser.newPage();try {
+    await tab.goto(shared);await tab.getByTestId("data-table").getByText("cache",{exact:true}).first().waitFor();
+    expect(await tab.getByTestId("repo-filter").inputValue()).toBe("repo");
+  } finally {await tab.close();}
+  const length=await page.evaluate(()=>history.length);
+  await page.getByTestId("data-node").selectOption("self");await title("repo · /other · Data · Test · Cyberdeck");
+  await page.goBack();await title("repo · /other · Data · Peer A · Cyberdeck");
+  expect(await page.url()).toBe(shared);await page.goForward();expect(await page.evaluate(()=>history.length)).toBe(length+1);
+  await go("data?node=peer-a&root=%2Fmissing");await title("Location not found · Data · Peer A · Cyberdeck");
+  await page.getByRole("button",{name:"Clear location"}).click();await title("Data · Peer A · Cyberdeck");
+  await page.goBack();await title("Location not found · Data · Peer A · Cyberdeck");
+},45000);
+
+test("Data keeps unavailable machine links and retries malformed discovery without a scan or fallback read", async () => {
+  let phase=0;
+  await page.route("**/api/fleet/nodes", route => route.fulfill({json:phase===0 ? {self:{name:"Test"},nodes:{bad:true}} :
+    {self:{nodeId:"local",name:"Test"},nodes:phase===1 ? [] : [{id:"peer-a",name:"Peer A",online:phase===3}]}}));
+  const start=requests.length;
+  await go("data?node=peer-a&root=%2Fother");await title("Machine list unavailable · Data · peer-a · Cyberdeck");
+  const shared=page.url(),length=await page.evaluate(()=>history.length);
+  const retry=page.getByRole("button",{name:"Retry",exact:true});
+  phase=1;await retry.click();await title("Machine not paired · Data · peer-a · Cyberdeck");
+  phase=2;await retry.click();await title("Machine offline · Data · Peer A · Cyberdeck");
+  expect(await page.getByRole("button",{name:"Scan now"}).isDisabled()).toBe(true);
+  expect(requests.slice(start).filter(p=>p.endsWith("/data") || p==="/api/nodes/peer-a/proxy/repos")).toEqual([]);
+  phase=3;await retry.click();await title("/other · Data · Peer A · Cyberdeck");
+  await page.getByTestId("data-table").getByText("cache",{exact:true}).first().waitFor();
+  expect(page.url()).toBe(shared);expect(await page.evaluate(()=>history.length)).toBe(length);
+},45000);
+
+test("Data distinguishes a denied peer, malformed results, and a locked recipient at the same link", async () => {
+  let denied=true,localLocked=false;
+  await page.route("**/api/nodes/peer-a/proxy/data",route=>route.fulfill(denied ? {status:401,json:{error:"Rejected"}} : {json:{dirs:[null]}}));
+  await page.route("**/api/status",route=>localLocked ? route.fulfill({status:401,json:{error:"Locked"}}) : route.continue());
+  await go("data?node=peer-a&root=%2Fother");await title("Access denied · Data · Peer A · Cyberdeck");
+  const shared=page.url(),length=await page.evaluate(()=>history.length);
+  denied=false;await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await title("Data unavailable · Peer A · Cyberdeck");
+  denied=true;localLocked=true;await page.getByRole("button",{name:"Retry",exact:true}).click();await title("Locked · Cyberdeck");
+  expect(page.url()).toBe(shared);expect(await page.evaluate(()=>history.length)).toBe(length);
+},45000);
+
+test("Data ignores an older denied location read after switching machines",async()=>{
+  let begin!:()=>void,release!:()=>void;
+  const started=new Promise<void>(resolve=>{begin=resolve;});
+  await page.route("**/api/nodes/peer-a/proxy/data",async route=>{
+    begin();await new Promise<void>(resolve=>{release=resolve;});
+    await route.fulfill({status:401,json:{error:"Expired"}}).catch(()=>{});
+  });
+  await go("data?node=peer-a&root=%2Fother");await started;
+  await page.getByTestId("data-node").selectOption("peer-b");await title("/other · Data · Peer B · Cyberdeck");
+  const shared=page.url();release();await settle();
+  expect(page.url()).toBe(shared);expect(await page.title()).toBe("/other · Data · Peer B · Cyberdeck");
+},45000);

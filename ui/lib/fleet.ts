@@ -5,7 +5,7 @@
 // Partial availability is the rule: one slow or dead peer never blanks what the others
 // answered, and a node's last good answer stays on screen (marked stale) while it fails.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, apiOn, ApiError } from "./api";
+import { api, apiOn, ApiError, readPrivateNode } from "./api";
 import { rememberNodeNames } from "./navigation";
 import type { Overview } from "./control";
 import type { NodeAnswer, NodeRef } from "../../src/shared/fleetview";
@@ -25,6 +25,10 @@ export function fetchNodes(maxAgeMs = 20_000): Promise<FleetNodes> {
   if (!inflight) {
     inflight = api<FleetNodes>("/api/fleet/nodes")
       .then((f) => {
+        if (!f?.self || typeof f.self.name !== "string" || !Array.isArray(f.nodes) ||
+            f.nodes.some(n => !n || typeof n.id !== "string" || !n.id || typeof n.name !== "string" || typeof n.online !== "boolean")) {
+          throw new Error("The machine list is invalid.");
+        }
         cache = { at: Date.now(), value: f };
         rememberNodeNames([{ id: "", name: f.self.name }, ...f.nodes]);
         listeners.forEach((l) => l(f));
@@ -66,9 +70,10 @@ export function useFleet(intervalMs = 30_000): { fleet: FleetNodes | null; targe
 }
 
 // ---- fan-out ----
-export type NodeResult<T> = NodeAnswer<T> & { online: boolean; loading: boolean; at: number | null };
+export type NodeResult<T> = NodeAnswer<T> & { online: boolean; loading: boolean; at: number | null; status?: number };
 
-export type FleetQueryOpts = {
+export type FleetQueryOpts<T = unknown> = {
+  validate?: (value: T) => boolean;
   intervalMs?: number;
   timeoutMs?: number;
   /** Ask only this node ("" = local); default: every online node. */
@@ -81,8 +86,8 @@ export type FleetQueryOpts = {
 };
 
 /** Ask every reachable node for `path`. Each node's row keeps its last good answer when a refresh fails. */
-export function useFleetQuery<T>(path: string, opts: FleetQueryOpts = {}): { results: NodeResult<T>[]; targets: Target[]; refresh: () => void; loading: boolean } {
-  const { intervalMs = 15_000, timeoutMs = 12_000, only = null, enabled = true, deps = [], onLocked } = opts;
+export function useFleetQuery<T>(path: string, opts: FleetQueryOpts<T> = {}): { results: NodeResult<T>[]; targets: Target[]; refresh: () => void; loading: boolean } {
+  const { intervalMs = 15_000, timeoutMs = 12_000, only = null, enabled = true, deps = [], onLocked, validate } = opts;
   const { targets } = useFleet();
   const [rows, setRows] = useState<Record<string, NodeResult<T>>>({});
   const [gen, setGen] = useState(0);
@@ -94,28 +99,36 @@ export function useFleetQuery<T>(path: string, opts: FleetQueryOpts = {}): { res
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
+    const requests = new Map<string, number>();
     const askOne = async (t: Target) => {
+      const generation = (requests.get(t.id) || 0) + 1;
+      requests.set(t.id, generation);
+      const current = () => alive && requests.get(t.id) === generation;
+      const lockOwner = lockedRef.current;
       if (!t.online) {
         setRows((m) => ({ ...m, [t.id]: { node: { id: t.id, name: t.name }, data: m[t.id]?.data ?? null, error: `${t.name} is offline`, online: false, loading: false, at: m[t.id]?.at ?? null } }));
         return;
       }
       setRows((m) => ({ ...m, [t.id]: { node: { id: t.id, name: t.name }, data: m[t.id]?.data ?? null, error: m[t.id]?.error ?? null, online: true, loading: true, at: m[t.id]?.at ?? null } }));
       try {
-        const data = await apiOn<T>(t.id, path, { signal: AbortSignal.timeout(timeoutMs) });
-        if (!alive) return;
+        const signal = AbortSignal.timeout(timeoutMs);
+        const data = only === t.id ? await readPrivateNode<T>(t.id, path, signal) : await apiOn<T>(t.id, path, { signal });
+        if (!current()) return;
+        if (validate && !validate(data)) throw new Error("The machine returned invalid data.");
         setRows((m) => ({ ...m, [t.id]: { node: { id: t.id, name: t.name }, data, error: null, online: true, loading: false, at: Date.now() } }));
       } catch (e) {
-        if (!alive) return;
-        if (t.id === "" && e instanceof ApiError && e.status === 401) lockedRef.current?.();
+        if (!current()) return;
+        if ((t.id === "" || only === t.id) && e instanceof ApiError && e.status === 401) lockOwner?.();
         const error = e instanceof Error ? e.message : String(e);
-        setRows((m) => ({ ...m, [t.id]: { node: { id: t.id, name: t.name }, data: m[t.id]?.data ?? null, error, online: true, loading: false, at: m[t.id]?.at ?? null } }));
+        const denied = e instanceof ApiError && (e.status === 401 || e.status === 403);
+        setRows((m) => ({ ...m, [t.id]: { node: { id: t.id, name: t.name }, data: denied ? null : m[t.id]?.data ?? null, error, status: e instanceof ApiError ? e.status : undefined, online: true, loading: false, at: denied ? null : m[t.id]?.at ?? null } }));
       }
     };
     const tick = () => { if (document.visibilityState === "visible") wanted.forEach(askOne); };
     tick();
     const iv = setInterval(tick, intervalMs);
     return () => { alive = false; clearInterval(iv); };
-  }, [path, wantedKey, enabled, gen, intervalMs, ...deps]);
+  }, [path, wantedKey, only, enabled, gen, intervalMs, timeoutMs, validate, ...deps]);
 
   const results = useMemo(() => wanted.map((t) => rows[t.id] ?? { node: { id: t.id, name: t.name }, data: null, error: t.online ? null : `${t.name} is offline`, online: t.online, loading: t.online, at: null }), [wanted, rows]);
   const loading = results.some((r) => r.loading && r.data == null);

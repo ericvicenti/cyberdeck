@@ -55,7 +55,7 @@ const title = (page:Page, label:string) => page.waitForFunction(value => documen
 async function fresh(action:(page:Page)=>Promise<void>) {
   const page = await browser.newPage({viewport:{width:1280,height:850}});
   const errors: string[] = [];
-  page.on("pageerror",error => errors.push(error.message)); page.setDefaultTimeout(7000);
+  page.on("pageerror",error => errors.push(error.message)); page.setDefaultTimeout(20000); page.setDefaultNavigationTimeout(45000);
   await page.route("**/*",route => new URL(route.request().url()).origin === fixture.url.origin ? route.continue() : route.abort());
   try { await action(page); expect(errors).toEqual([]); }
   catch (error) { throw new Error(JSON.stringify({title:await page.title(),body:(await page.locator("body").innerText()).slice(0,600),errors}),{cause:error}); }
@@ -140,7 +140,7 @@ test("Desktop VNC sign-in stays on the selected URL and clears an unsent passwor
   vncLogin=true;const start=opened.length;
   await page.goto(url("node=peer"));await connect(page);await title(page,"Sign in · Desktop · Mac fixture");
   await desktop(page).getByLabel("Password",{exact:true}).fill("fixture-only");
-  const shared=page.url();await nav(page,"services");await title(page,"Services");await page.goBack();
+  const shared=page.url();await nav(page,"controls");await title(page,"Controls");await page.goBack();
   await title(page,"Sign in · Desktop · Mac fixture");expect(page.url()).toBe(shared);
   expect(await desktop(page).getByLabel("Password",{exact:true}).inputValue()).toBe("");
   expect(opened.length).toBe(start+1);

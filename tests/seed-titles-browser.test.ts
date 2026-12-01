@@ -16,6 +16,7 @@ let graphStatus = 200, holdGraph = false, malformedGraph = "";
 let holdRunJournal = false, nestedRunTools = false;
 let earlierWindow = false, earlierHold = false, earlierStatus = 200, earlierMalformed = "";
 let recordedFailureOwner = "";
+let activityCount = 120;
 let recordedStatus = 200, recordedMalformed = "", holdRecorded = false, durableOnly = false, recordedEmpty = false, recordedLive = false;
 let runStreamMode = "", runStreamTarget = "";
 let inlineListStatus = 200, inlineCardStatus = 200, holdInlineList = false, malformedInlineList = "", inlineSucceeded = false, malformedInlineCard = "";
@@ -128,13 +129,14 @@ const completedEntries = (id:string) => {
  const rows:any[]=[];
  const append=(seq:number,entry:any)=>rows.push({runId:id,seq,createdAt:seq,entry});
  if(recordedEmpty)return rows;
+ if(largeGraph && activityCount===321 && id==="recent-step-0") append(1,{kind:"log",level:"info",message:"Neighboring step activity"});
  if(largeGraph && id===outsideChild) {
   append(1,{kind:"call",op:"tool",callSeq:1,tool:"read",input:{path:"Archived step input"}});
   append(2,{kind:"result",callSeq:1,status:"succeeded",output:{content:"Archived step output"}});
   append(3,{kind:"log",level:"info",message:"Archived step activity",detail:"Full archived activity"});
  }
  if(inlineJournalOwner(id))rows.push(...inlineJournalEntries(id));
- if(id==="activity")for(let seq=1;seq<=(durableOnly ? 120 : 2);seq++)append(seq,{kind:"log",level:"info",message:`Recorded activity ${seq}`,detail:`Full recorded detail ${seq}`});
+ if(id==="activity")for(let seq=1;seq<=(durableOnly ? activityCount : 2);seq++)append(seq,{kind:"log",level:"info",message:`Recorded activity ${seq}`,detail:`Full recorded detail ${seq}`});
  if(id==="failed-run")for(let index=1;index<=7;index++){
   append(index*2-1,{kind:"call",op:"tool",callSeq:index,tool:"read",input:{path:`Recorded run call ${index}`}});
   append(index*2,{kind:"result",callSeq:index,status:"succeeded",output:{content:`Recorded run result ${index}`}});
@@ -459,7 +461,7 @@ async function fresh(fn:(page:Page)=>Promise<void>){
  page.setDefaultNavigationTimeout(process.env.CYBERDECK_TEST_ORIGIN ? 30000 : 12000);
  await page.route("**/*",route=>new URL(route.request().url()).origin===server.url.origin?route.continue():route.abort());
  try{await fn(page);}catch(e){console.error(JSON.stringify({title:await page.title(),body:(await page.locator("body").innerText()).slice(0,1800),errors,actions:actions.slice(-15)}));throw e;}
- finally{recordedSteps=false;stepGraphStatus=200;largeGraph=false;outsideRead=200;outsideMode="";holdOutside=false;attachmentStatus=200;attachmentMalformed="";holdAttachment=false;earlierWindow=false;earlierHold=false;earlierStatus=200;earlierMalformed="";recordedFailureOwner="";recordedStatus=200;recordedMalformed="";holdRecorded=false;durableOnly=false;recordedEmpty=false;recordedLive=false;runStreamTarget="";inlineShared=false;inlineComposerAvailable=false;inlineWindowed=false;holdInlineCard=false;inlineLive=false;inlineErrorFixture=false;holdInlineGraph=false;inlineGraphStatus=200;holdInlineJournal=false;inlineWorkflow=false;malformedInlineCard="";inlineListStatus=200;inlineCardStatus=200;holdInlineList=false;malformedInlineList="";inlineSucceeded=false;runStreamMode="";holdTriggerRead=false;triggerReadStatus=200;nestedRunTools=false;holdRunJournal=false;holdHandoffRead=false;handoffReadStatus=200;detailRunStatus=200;holdDetailRun=false;malformedDetailRun="";graphStatus=200;holdGraph=false;malformedGraph="";serverDialogStatus=200;holdServerDialog=false;malformedServerDialog="";populatedServerDialog=false;emptySeedLists=false;childEmpty=false;childLists=false;childReadStatus=200;holdChildRead=false;malformedChild=false;globalPaged=false;globalListStatus=200;globalFailCursor="";holdGlobalList=false;malformedList="";hold=false;renamed="";memoryRemoved=false;memoryReadStatus=200;holdMemoryRead=false;sessionReadStatus=200;runReadStatus=200;listReadStatus=200;holdListRead=false;payloadStatus=200;holdPayload=false;malformedPayload="";for(const release of pending)release();pending.clear();await page.close();}
+ finally{activityCount=120;recordedSteps=false;stepGraphStatus=200;largeGraph=false;outsideRead=200;outsideMode="";holdOutside=false;attachmentStatus=200;attachmentMalformed="";holdAttachment=false;earlierWindow=false;earlierHold=false;earlierStatus=200;earlierMalformed="";recordedFailureOwner="";recordedStatus=200;recordedMalformed="";holdRecorded=false;durableOnly=false;recordedEmpty=false;recordedLive=false;runStreamTarget="";inlineShared=false;inlineComposerAvailable=false;inlineWindowed=false;holdInlineCard=false;inlineLive=false;inlineErrorFixture=false;holdInlineGraph=false;inlineGraphStatus=200;holdInlineJournal=false;inlineWorkflow=false;malformedInlineCard="";inlineListStatus=200;inlineCardStatus=200;holdInlineList=false;malformedInlineList="";inlineSucceeded=false;runStreamMode="";holdTriggerRead=false;triggerReadStatus=200;nestedRunTools=false;holdRunJournal=false;holdHandoffRead=false;handoffReadStatus=200;detailRunStatus=200;holdDetailRun=false;malformedDetailRun="";graphStatus=200;holdGraph=false;malformedGraph="";serverDialogStatus=200;holdServerDialog=false;malformedServerDialog="";populatedServerDialog=false;emptySeedLists=false;childEmpty=false;childLists=false;childReadStatus=200;holdChildRead=false;malformedChild=false;globalPaged=false;globalListStatus=200;globalFailCursor="";holdGlobalList=false;malformedList="";hold=false;renamed="";memoryRemoved=false;memoryReadStatus=200;holdMemoryRead=false;sessionReadStatus=200;runReadStatus=200;listReadStatus=200;holdListRead=false;payloadStatus=200;holdPayload=false;malformedPayload="";for(const release of pending)release();pending.clear();await page.close();}
 }
 const href=(path:string,node="")=>`${server.url}#/seed?${new URLSearchParams({r:path,...(node?{node}:{})})}`;
 const title=(page:Page,value:string)=>page.waitForFunction(value=>document.title===value,value);
@@ -4026,4 +4028,73 @@ test("Seed workflow source refuses missing, unrelated and malformed source and r
   pending.clear();
   await title(page,"peer-b Second conversation · Seed session · Peer B · Cyberdeck");
   expect(await code.count()).toBe(0);
+}),browserBudget);
+
+test("Seed activity history links to stable windows and keeps journal ownership across Back and Forward", () => fresh(async page => {
+ durableOnly=true;activityCount=320;
+ const area=page.getByLabel("Run activity"), history=page.getByRole("navigation",{name:"Activity history"});
+ const earlier=history.getByRole("link",{name:"Earlier activity"}), latest=history.getByRole("link",{name:"Latest activity"});
+ const throughTitle=(seq:number)=>runTitle(`Activity through info · Recorded activity ${seq} · `,"peer-a");
+ await page.goto(runHref("activity=1","peer-a"));await earlier.waitFor();
+ await area.getByRole("button",{name:"info · Recorded activity 320",exact:true}).waitFor();
+ const count=await page.evaluate(()=>window.history.length), readsBefore=journalReads(0).length;
+ await area.evaluate(el=>el.dataset.fixtureOwner="same journal");
+ const first=await earlier.getAttribute("href");await earlier.click();await title(page,throughTitle(220));
+ expect(page.url()).toBe(first!);
+ const saved=page.url();
+ expect(await area.getByRole("button").count()).toBe(100);
+ await area.getByRole("button",{name:"info · Recorded activity 121",exact:true}).waitFor();
+ await earlier.click();await title(page,throughTitle(120));
+ await history.getByRole("link",{name:"Newer activity"}).click();await title(page,throughTitle(220));
+ await latest.click();await title(page,runTitle("Activity · ","peer-a"));
+ expect(await page.evaluate(()=>window.history.length)).toBe(count+4);
+ await page.goBack();await title(page,throughTitle(220));await page.goForward();await title(page,runTitle("Activity · ","peer-a"));
+ expect(await area.getAttribute("data-fixture-owner")).toBe("same journal");
+ expect(journalReads(0).length).toBe(readsBefore);
+ // Later events must not move either end of a shared window.
+ activityCount=343;
+ await page.goto(saved);await title(page,throughTitle(220));await page.reload();await title(page,throughTitle(220));
+ const bounds=async(tab:Page)=>tab.getByLabel("Run activity").getByRole("button").allTextContents();
+ const buttons=await bounds(page);expect(buttons.length).toBe(100);expect(buttons[0]).toContain("121");expect(buttons[99]).toContain("220");
+ await fresh(async tab=>{await tab.goto(saved);await title(tab,throughTitle(220));expect(await bounds(tab)).toEqual(buttons);});
+}),browserBudget);
+
+test("Seed activity history retains absent and denied anchors and discards late reads from another machine",()=>fresh(async page=>{
+ durableOnly=true;recordedStatus=403;
+ const link=runHref("through=activity%3A500&through=activity%3A2","peer-a");
+ await page.goto(link);await title(page,"Access denied · Seed · Peer A · Cyberdeck");
+ const count=await page.evaluate(()=>history.length), canonical=page.url();
+ expect(selectedPath(canonical)).toBe("run/activity?activity=1&through=activity%3A500");
+ recordedStatus=200;await page.locator("[data-run-recorded-journal]").getByRole("button",{name:"Retry",exact:true}).click();
+ await title(page,"Run activity not found · Seed · Peer A · Cyberdeck");
+ await page.getByText("The end of this activity window is missing from the recorded journal.").waitFor();
+ expect(await page.url()).toBe(canonical);expect(await page.evaluate(()=>history.length)).toBe(count);
+ await page.getByRole("link",{name:"Latest activity"}).click();await title(page,runTitle("Activity · ","peer-a"));
+ await page.goto("about:blank");holdRecorded=true;await page.goto(runHref("through=activity%3A20","peer-a"));await waitInlineFixture(()=>pending.size>0);
+ await page.evaluate(link=>location.hash=new URL(link).hash,href("session/two","peer-b"));
+ holdRecorded=false;for(const release of pending)release();pending.clear();
+ await title(page,"peer-b Second conversation · Seed session · Peer B · Cyberdeck");
+ expect(await page.getByLabel("Run activity").count()).toBe(0);
+}),browserBudget);
+
+test("Seed activity history resolves a named archived child before reading its window",()=>fresh(async page=>{
+ largeGraph=true;
+ const start=reads.length, through=outsideChild+":3";
+ await page.goto(selectionHref("through="+encodeURIComponent(through)+"&entry="+encodeURIComponent(through),"peer-a"));
+ const area=page.getByLabel("Run activity");await area.getByRole("button",{name:/archived step activity/i}).first().waitFor();
+ await page.waitForFunction(()=>document.title.startsWith("Activity through ") && !document.title.includes("Waiting"));
+ expect([...new Set(journalReads(start).map(row=>row.action.runId))]).toEqual([outsideChild]);
+ expect(await page.getByRole("link",{name:"Latest activity"}).count()).toBe(1);
+}),browserBudget);
+
+test("Seed activity history preserves neighboring journals in a capped tree when a window has no pinned selection",()=>fresh(async page=>{
+ largeGraph=true;activityCount=321;
+ const shared=selectionHref("through="+encodeURIComponent("failed-run:5"),"peer-a");
+ await page.goto(shared);
+ const area=page.getByLabel("Run activity");
+ await area.getByRole("button",{name:"info · Neighboring step activity"}).waitFor();
+ const expected=await area.getByRole("button").allTextContents();
+ expect(expected).toContain("tool: read");
+ await page.reload();await area.getByRole("button",{name:"info · Neighboring step activity"}).waitFor();
+ expect(await area.getByRole("button").allTextContents()).toEqual(expected);
 }),browserBudget);

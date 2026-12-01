@@ -11,6 +11,11 @@ export const VIEW_NAMES: Record<string, string> = {
   files: "Files", edit: "Editor", term: "Sessions", cmux: "cmux", cloud: "Cloud", remote: "Screen remote",
 };
 
+const primaryFilters = new Map<string, string[]>([
+  ["controls", []], ["fleet", ["networkFrom", "networkTo"]],
+  ["projects", ["p", "q"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q"]],
+]);
+
 export function readRoute(hash = location.hash): Route {
   const h = hash.replace(/^#\/?/, ""), separator = h.indexOf("?");
   let view = (separator < 0 ? h : h.slice(0, separator)).replace(/\/$/, "") || "fleet";
@@ -24,6 +29,16 @@ export function readRoute(hash = location.hash): Route {
   }
   if (view === "applications" && params.get("app") === "steam") {
     params.set("app", "vimm"); params.set("tab", "steam");
+  }
+  // These views have a closed set of singleton filters. Preserve the first
+  // value that their controls actually display, including Data's local alias.
+  const filters = primaryFilters.get(view);
+  if (filters) {
+    for (const key of new Set(params.keys())) {
+      const first = params.get(key);
+      if (filters.includes(key) && first) params.set(key, first);
+      else params.delete(key);
+    }
   }
   if (view === "files") canonicalizeFileParams(params);
   if (view === "remote" || view === "desktop") {

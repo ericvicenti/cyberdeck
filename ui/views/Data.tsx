@@ -1,7 +1,7 @@
-import { updateParams } from "../lib/navigation";
+import { updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { apiOn, wsUrl, fmtAgo, navigate } from "../lib/api";
-import { useFleetQuery } from "../lib/fleet";
+import { useFleet, useFleetQuery } from "../lib/fleet";
 import { unionByNode, nodeHealth } from "../../src/shared/fleetview";
 import { NodePicker, NodeStrip, NodeTag } from "../components/NodePicker";
 
@@ -49,6 +49,17 @@ type DataDir = {
   mtime: number | null;
 };
 
+const validRepos = (rows: Repo[]) => Array.isArray(rows) && rows.every(r => r && typeof r.name === "string" &&
+  typeof r.path === "string" && Array.isArray(r.remotes) && Array.isArray(r.risk_reasons) &&
+  r.risk_reasons.every(reason => typeof reason === "string") && (r.head_branch == null || typeof r.head_branch === "string") &&
+  ["safe", "attention", "at-risk"].includes(r.risk));
+const validDirs = (value: { dirs: DataDir[] }) => Array.isArray(value?.dirs) && value.dirs.every(d => d &&
+  typeof d.name === "string" && typeof d.path === "string" && typeof d.root === "string" && Number.isFinite(d.size_bytes));
+const validStatus = (s: Status) => !!s && typeof s.nodeName === "string" && ["repos", "atRisk", "attention", "dataBytes", "dataCacheBytes", "junkBytes"].every(key => {
+  const value = s[key as keyof Status];
+  return value == null || typeof value === "number" && Number.isFinite(value);
+});
+
 function fmtGB(n: number): string {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(0)} MB`;
@@ -79,9 +90,14 @@ const filterOf = (params: URLSearchParams): string | null => { const n = params.
  *  machine filter in the view (no page-wide selection). */
 export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
   const only = filterOf(params);
-  const statusQ = useFleetQuery<Status>("/api/status", { intervalMs: 10_000, only, onLocked });
-  const reposQ = useFleetQuery<Repo[]>("/api/repos", { intervalMs: 30_000, only, onLocked });
-  const dataQ = useFleetQuery<{ dirs: DataDir[] }>("/api/data", { intervalMs: 30_000, only, onLocked });
+  const discovery = useFleet();
+  const machine = discovery.targets.find(t => t.id === only);
+  const machineIssue = !only ? undefined : !discovery.fleet ? (discovery.error ? "Machine list unavailable" : "Loading machine")
+    : !machine ? "Machine not paired" : !machine.online ? "Machine offline" : undefined;
+  useEffect(() => { if (discovery.unauthorized) onLocked(); }, [discovery.unauthorized, onLocked]);
+  const statusQ = useFleetQuery<Status>("/api/status", { intervalMs: 10_000, only, onLocked, validate: validStatus });
+  const reposQ = useFleetQuery<Repo[]>("/api/repos", { intervalMs: 30_000, only, onLocked, validate: validRepos });
+  const dataQ = useFleetQuery<{ dirs: DataDir[] }>("/api/data", { intervalMs: 30_000, only, onLocked, validate: validDirs });
   const dataRoot = params.get("root") ?? "", filter = params.get("q") ?? "";
   const setDataRoot = (root: string) => updateParams({ root });
   const setFilter = (q: string) => updateParams({ q }, "edit");
@@ -89,7 +105,9 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
   const [scanMsg, setScanMsg] = useState<string | null>(null);
 
   // this machine pushes scan progress over the event bus; peers are covered by the poll
+  const watchLocal = only === null || only === "";
   useEffect(() => {
+    if (!watchLocal) return;
     const ws = new WebSocket(wsUrl("/api/events"));
     ws.onmessage = (msg) => {
       const ev = JSON.parse(msg.data);
@@ -100,7 +118,7 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
       }
     };
     return () => ws.close();
-  }, []);
+  }, [watchLocal]);
 
   const statuses = statusQ.results.filter((r) => r.data).map((r) => ({ node: r.node, s: r.data! }));
   const repos = useMemo(() => unionByNode(reposQ.results, (r) => r.path), [reposQ.results]);
@@ -125,6 +143,23 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
   const shownDirs = dataDirs.filter((d) => !dataRoot || `${d.node}:${d.root}` === dataRoot || d.root === dataRoot).sort((a, b) => b.size_bytes - a.size_bytes);
   const scanTargets = statusQ.targets.filter((t) => t.online && (only == null || t.id === only));
 
+  const separator = dataRoot.indexOf(":/");
+  const rootOwner = separator < 0 || dataRoot.startsWith("/") ? undefined : dataRoot.slice(0, separator);
+  const rootRows = dataQ.results.filter(row => rootOwner === undefined || row.node.id === rootOwner);
+  const selectedReads = only === null ? [] : [...statusQ.results, ...reposQ.results, ...dataQ.results];
+  const failed = selectedReads.find(row => row.error) || (dataRoot && !shownDirs.length ? rootRows.find(row => row.error) : undefined);
+  const rootPending = !!dataRoot && !shownDirs.length && (!discovery.fleet && only !== "" || rootRows.some(row => row.loading));
+  const rootAbsent = !!dataRoot && !shownDirs.length && !rootPending;
+  const issue = machineIssue || (dataRoot && !discovery.fleet && discovery.error && only !== "" ? "Machine list unavailable" : undefined) || (failed ? failed.status === 403 ? "Access denied" : "Data unavailable" :
+    rootPending ? "Loading location" : rootAbsent ? "Location not found" : undefined);
+  const suffix = only !== null ? " · " + (machine?.name || only || "this machine") : "";
+  useRouteTitle(issue ? `${issue}${issue === "Data unavailable" ? "" : " · Data"}${suffix}`
+    : dataRoot ? `${filter ? filter + " · " : ""}${dataRoot} · Data${suffix}` : undefined);
+  const retry = () => { void discovery.refresh(); statusQ.refresh(); reposQ.refresh(); dataQ.refresh(); };
+  const changeMachine = (value: string) => updateParams({
+    node: value === "*" ? null : value,
+    root: rootOwner === undefined ? dataRoot || null : null,
+  });
   return (
     <div className="h-full overflow-auto">
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
@@ -138,10 +173,10 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
         <div className="flex flex-wrap items-center gap-3">
           {scanMsg && <span className="text-[11px] text-amber-400/90" data-testid="data-scan-msg">{scanMsg}</span>}
           <NodeStrip health={health} testId="data-nodes" />
-          {statusQ.targets.length > 1 && (
-            <NodePicker value={only == null ? "*" : only === "" ? SELF : only} onChange={(v) => navigate("data", { node: v === "*" ? "" : v === "" ? SELF : v })} targets={statusQ.targets.map((t) => (t.id === "" ? { ...t, id: SELF } : t))} all="every machine" testId="data-node" title="which machine's data" />
+          {(statusQ.targets.length > 1 || only !== null) && (
+            <NodePicker value={only == null ? "*" : only === "" ? SELF : only} onChange={changeMachine} targets={statusQ.targets.map((t) => (t.id === "" ? { ...t, id: SELF } : t))} all="every machine" testId="data-node" title="which machine's data" />
           )}
-          {scanProgress && (
+          {watchLocal && scanProgress && (
             <span className="text-xs tabular-nums text-zinc-400">
               scanning {scanProgress.done}/{scanProgress.total}
             </span>
@@ -152,15 +187,20 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
               const failed = (await Promise.all(scanTargets.map((t) => apiOn(t.id, "/api/scan", { method: "POST" }).then(() => null, (e) => `${t.name}: ${e instanceof Error ? e.message : e}`)))).filter((x): x is string => !!x);
               if (failed.length) setScanMsg(`scan not started on ${failed.join(", ")}`);
             }}
-            disabled={!!scanProgress || anyScanning}
+            disabled={!scanTargets.length || watchLocal && !!scanProgress || anyScanning}
             className="rounded-lg border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:bg-zinc-800 disabled:opacity-40"
             title={scanTargets.length > 1 ? `rescan ${scanTargets.map((t) => t.name).join(", ")}` : `rescan ${scanTargets[0]?.name ?? selfName}`}
           >
-            {scanProgress || anyScanning ? "Scanning…" : scanTargets.length > 1 ? "Scan all" : "Scan now"}
+            {watchLocal && scanProgress || anyScanning ? "Scanning…" : scanTargets.length > 1 ? "Scan all" : "Scan now"}
           </button>
         </div>
       </header>
 
+      {issue && <div role={issue.startsWith("Loading") ? "status" : "alert"} className="my-4 space-x-3 text-sm text-amber-300">
+        <span>{issue}{machineIssue ? " · " + (machine?.name || only) : dataRoot ? " · " + dataRoot : ""}</span>
+        {!issue.startsWith("Loading") && <button className="underline" onClick={retry}>Retry</button>}
+        {rootAbsent && !machineIssue && <button className="underline" onClick={() => setDataRoot("")}>Clear location</button>}
+      </div>}
       <section className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 sm:gap-3">
         <StatCard label="repos" value={String(sum((s) => s.repos) ?? "—")} />
         <StatCard label="at risk" value={String(sum((s) => s.atRisk) ?? "—")} tone={sum((s) => s.atRisk) ? "red" : "green"} />
@@ -227,7 +267,7 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
                     <td className="hidden px-4 py-2 text-right text-xs tabular-nums text-zinc-500 md:table-cell">{fmtAgo(d.mtime)}</td>
                   </tr>
                 ))}
-              {dataDirs.length === 0 && (
+              {dataDirs.length === 0 && !issue && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-sm text-zinc-500">
                     {dataQ.loading ? "Asking every machine…" : "Data scan hasn't finished yet — sizes appear as each location is measured."}
@@ -288,7 +328,7 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
                   </td>
                 </tr>
               ))}
-              {filtered.length === 0 && (
+              {filtered.length === 0 && !issue && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-sm text-zinc-500">
                     {repos.length === 0 ? (reposQ.loading ? "Asking every machine…" : "No repos indexed yet — first scan is running.") : "No matches."}

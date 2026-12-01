@@ -60,7 +60,7 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
       case "run-error": return selected.key === "agent-run" && selected.runId === outcome.runId && selected.errorRunId === outcome.path;
       case "run-tools": return selected.key === "agent-run" && selected.runId === outcome.runId && selected.runTools === outcome.path;
       case "run-source": return selected.key === "agent-run" && selected.runId === outcome.runId && selected.sourceRunId === outcome.path;
-      case "run-disclosure": return selected.key === "agent-run" && selected.runId === outcome.runId && JSON.stringify([!!selected.runCode, !!selected.runActivity, selected.activityEntries || []]) === outcome.path;
+      case "run-disclosure": return selected.key === "agent-run" && selected.runId === outcome.runId && JSON.stringify([!!selected.runCode, !!selected.runActivity, selected.activityEntries || [], selected.activityThrough || ""]) === outcome.path;
       case "run-journal":
       case "run": return selected.key === "agent-run" && selected.runId === outcome.runId;
     }
@@ -182,7 +182,7 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
       : source?.error ? failure(source.error, "Workflow source")
       : disclosure?.error ? failure(disclosure.error, disclosure.name || "Workflow source")
       : route.sourceRunId ? !source || source.pending ? "Loading workflow source · Seed" : `Code · ${source.name || route.sourceRunId} · ${run.name?.trim() || route.runId} · Seed run`
-      : `${runDetails?.pending ? "Waiting for selected tools · " : ""}${route.expandedDetails?.length ? `${route.expandedDetails.length} tool detail${route.expandedDetails.length === 1 ? "" : "s"} · ` : ""}${runTools?.pending ? "Waiting for tool calls · " : ""}${disclosure?.pending ? "Waiting for activity · " : ""}${route.runCode ? "Code · " : ""}${route.runTools ? `Tool calls ${route.runTools === "open" ? "open" : "collapsed"} · ` : ""}${route.runActivity ? route.activityEntries?.length ? `${route.activityEntries.length} activity entr${route.activityEntries.length === 1 ? "y" : "ies"} · ` : "Activity · " : ""}${run.name?.trim() || route.runId} · Seed run`;
+      : `${runDetails?.pending ? "Waiting for selected tools · " : ""}${route.expandedDetails?.length ? `${route.expandedDetails.length} tool detail${route.expandedDetails.length === 1 ? "" : "s"} · ` : ""}${runTools?.pending ? "Waiting for tool calls · " : ""}${disclosure?.pending ? "Waiting for activity · " : ""}${route.runCode ? "Code · " : ""}${route.runTools ? `Tool calls ${route.runTools === "open" ? "open" : "collapsed"} · ` : ""}${route.activityThrough ? `Activity through ${disclosure?.name || route.activityThrough} · ` : ""}${route.runActivity ? route.activityEntries?.length ? `${route.activityEntries.length} activity entr${route.activityEntries.length === 1 ? "y" : "ies"} · ` : route.activityThrough ? "" : "Activity · " : ""}${run.name?.trim() || route.runId} · Seed run`;
   }
   if ((route.key === "agent-session" || route.key === "agent-run") && route.workflowError && !session?.error && !run?.error && !history?.error && !history?.pending && workflow) {
     title = workflow.error ? failure(workflow.error, "Workflow error") : workflow.pending ? "Loading workflow error · Seed" : `Error · ${workflow.name || "Workflow step"} · Seed workflow`;
