@@ -1,7 +1,7 @@
 import { fileTreeContains, readRoute, updateParams, useRouteTitle, writeRoute } from "../lib/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, post, rawUrl, navigate, routeNode, fmtBytes, fmtAgo, fmtMode, fmtOctal, ApiError } from "../lib/api";
-import { useFleet } from "../lib/fleet";
+import { useFleet, type Target } from "../lib/fleet";
 import { NodePicker } from "../components/NodePicker";
 import { ChevronRight, ChevronDown, DotsIcon, FolderIcon } from "../lib/icons";
 
@@ -209,6 +209,18 @@ function InfoDialog(props: { entry: Entry; path: string; listing: Listing; onClo
 
 // ---------- directory tree (desktop sidebar) ----------
 
+// A proxied 401 can come from either daemon. Only a rejected local session
+// should open the deck's unlock screen and dispose its retained sessions.
+async function readFiles<T>(node: string, path: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return await api<T>(path, { node, signal });
+  } catch (error) {
+    if (!node || !(error instanceof ApiError) || error.status !== 401) throw error;
+    await api("/api/status", { signal });
+    throw new ApiError(403, "The selected machine denied access.");
+  }
+}
+
 function TreeNode(props: {
   path: string;
   name: string;
@@ -234,7 +246,7 @@ function TreeNode(props: {
     if (!open || children) return;
     const controller = new AbortController();
     setError("");
-    api<Listing>(`/api/fs/list?path=${encodeURIComponent(props.path)}`, { node: props.node, signal: controller.signal })
+    readFiles<Listing>(props.node, `/api/fs/list?path=${encodeURIComponent(props.path)}`, controller.signal)
       .then(res => {
         if (controller.signal.aborted) return;
         setChildren(res.entries
@@ -304,16 +316,43 @@ function TreeNode(props: {
 
 /** One machine's filesystem. The machine is part of the URL (`?node=`, absent = this one) and is
  *  chosen with the picker beside the path, so a listing, upload or delete can never go elsewhere. */
-export function Files({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
+type FilesProps = { params: URLSearchParams; onLocked: () => void };
+
+function changeMachine(node: string) {
+  navigate("files", { path: "~", node: node || undefined });
+}
+
+export function Files({ params, onLocked }: FilesProps) {
+  const node = routeNode(params);
+  const { fleet, targets, error, unauthorized, refresh } = useFleet();
+  const target = targets.find(item => item.id === node);
+  const name = target?.name || node;
+  const problem = !node ? undefined : !fleet ? (error ? "Machine list unavailable" : "Loading machine")
+    : !target ? "Machine not paired" : !target.online ? "Machine offline" : undefined;
+  useRouteTitle(problem && `${problem} · Files · ${name}`);
+  useEffect(() => {
+    if (node && unauthorized) onLocked();
+  }, [node, unauthorized, onLocked]);
+
+  if (problem) return (
+    <section className="space-y-3 p-4" data-testid="files-machine-status">
+      <NodePicker value={node} onChange={changeMachine} targets={targets} testId="files-node" title="which machine's files" />
+      <p role={problem === "Loading machine" ? "status" : "alert"}>{problem} · {name}</p>
+      {problem !== "Loading machine" && <button className="underline" onClick={refresh}>Retry machine list</button>}
+    </section>
+  );
+  return <FileBrowser params={params} onLocked={onLocked} targets={targets} />;
+}
+
+function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Target[] }) {
   const path = params.get("path") ?? "~";
   const node = routeNode(params);
-  const { targets } = useFleet();
-  const target = targets.find((t) => t.id === node);
-  const nodeName = target?.name ?? (node ? "that machine" : "this machine");
+  const target = targets.find(item => item.id === node);
+  const nodeName = target?.name || node || "this machine";
   /** Every filesystem call of this view goes to `node`. */
   const fs = useCallback(<T,>(p: string, init?: RequestInit) => api<T>(p, { ...init, node }), [node]);
   const fsPost = useCallback(<T,>(p: string, body: unknown) => post<T>(p, body, node), [node]);
-  const [directory, setDirectory] = useState<{ path: string; listing?: Listing; error?: string }>();
+  const [directory, setDirectory] = useState<{ path: string; listing?: Listing; error?: string; denied?: boolean }>();
   const listing = directory?.path === path ? directory.listing : undefined;
   const error = directory?.path === path ? directory.error : undefined;
   const activePath = useRef(path);
@@ -368,7 +407,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
     if (activePath.current !== path) return;
     const seq = ++loadSeq.current;
     try {
-      const res = await fs<Listing>(`/api/fs/list?path=${encodeURIComponent(path)}`);
+      const res = await readFiles<Listing>(node, `/api/fs/list?path=${encodeURIComponent(path)}`);
       if (seq !== loadSeq.current) return; // a newer navigation superseded this fetch
       if (!res || typeof res.path !== "string" || typeof res.home !== "string" || !Array.isArray(res.entries) ||
           !res.users || !res.groups || res.entries.some(entry => !entry || typeof entry.name !== "string" || !["file", "dir", "symlink"].includes(entry.type))) {
@@ -378,9 +417,9 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
     } catch (err) {
       if (seq !== loadSeq.current) return;
       if (err instanceof ApiError && err.status === 401) return lock.current();
-      setDirectory({path, error:`${nodeName}: ${err instanceof Error ? err.message : err}`});
+      setDirectory({path, denied:err instanceof ApiError && err.status === 403, error:`${nodeName}: ${err instanceof Error ? err.message : err}`});
     }
-  }, [path, fs, nodeName]);
+  }, [path, node, nodeName]);
 
   useEffect(() => {
     setAnchor(null);
@@ -450,7 +489,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
   const unavailable = listing && !error ? requested.length - sel.size : 0;
   const selectionLabel = unavailable ? "Selection unavailable" : requested.length === 1 ? requested[0] : `${requested.length} selected`;
   const qualifier = node ? ` · ${target?.name || node}` : "";
-  const detailTitle = error ? `Cannot open ${path} · Files`
+  const detailTitle = error && directory?.denied ? `Access denied · ${path} · Files` : error ? `Cannot open ${path} · Files`
     : infoName ? `${listing && !infoEntry ? "File not found" : infoName} · File info`
     : deep ? `${searchError ? "Search unavailable" : !deepResults ? "Searching" : "Search"} · ${filter} · ${path} · Files`
     : requested.length ? `${selectionLabel} · ${path} · Files`
@@ -540,7 +579,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
     if (!deep || !filter) return;
     const controller = new AbortController();
     setSearch(undefined);
-    fs<{ results: string[] }>(`/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`, { signal: controller.signal })
+    readFiles<{ results: string[] }>(node, `/api/fs/search?dir=${encodeURIComponent(path)}&q=${encodeURIComponent(filter)}`, controller.signal)
       .then(res => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(res?.results) || !res.results.every(value => typeof value === "string" && value.startsWith("/"))) {
@@ -554,7 +593,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
         setSearch({ owner: searchOwner, error: err instanceof Error ? err.message : String(err) });
       });
     return () => controller.abort();
-  }, [deep, path, filter, fs, searchOwner]);
+  }, [deep, path, filter, node, searchOwner]);
 
   // ----- selection -----
   const clickRow = (e: Entry, ev: React.MouseEvent) => {
@@ -715,7 +754,7 @@ export function Files({ params, onLocked }: { params: URLSearchParams; onLocked:
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-3 py-2" onClick={(e) => e.stopPropagation()}>
         <div className="flex min-w-0 flex-1 items-center gap-1 text-sm">
           {targets.length > 1 && (
-            <NodePicker value={node} onChange={(n) => navigate("files", { path: "~", node: n || undefined })} targets={targets} testId="files-node" title="which machine's files" className="mr-1 shrink-0" />
+            <NodePicker value={node} onChange={changeMachine} targets={targets} testId="files-node" title="which machine's files" className="mr-1 shrink-0" />
           )}
           {node && !target && <span className="mr-1 shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300" data-testid="files-node-unknown">unknown machine {node}</span>}
           {pathEdit === null ? (

@@ -1472,3 +1472,11 @@ bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed run history
 The signed ListRuns API returns at most 200 rows. Named older roots and named
 workflow descendants still use the independent recovery paths described above.
 The 200-run session history window and the 200-step tree window are separate.
+
+### Files on an unavailable machine
+
+Files waits for the fleet list before reading a named peer. An offline or
+unpaired machine keeps its own address, selection, title and machine picker.
+Retry checks the list again at the same link. A denied directory, sidebar or
+search read on a peer checks the serving daemon’s sign-in before opening the
+unlock screen. A recipient who is still signed in can keep using the deck.

@@ -898,3 +898,75 @@ test("Files selections and search outcomes fit phone and desktop widths", async 
     }
   }
 });
+
+test("Files waits for the selected machine and retries unavailable, unknown and offline owners at the same link", async () => {
+  const link = "files?node=peer-b&path=%2Ftree-fixture&selected=a%2Bb.md";
+  let state = "unavailable";
+  let fileReads = 0;
+  await page.route("**/api/**/proxy/fs/**", async route => { fileReads++; await route.continue(); });
+  await page.route("**/api/fleet/nodes", route => {
+    if (state === "unavailable") return route.fulfill({status:503, json:{error:"Discovery unavailable"}});
+    const nodes = state === "unknown" ? [] : [{id:"peer-b", name:"Peer B", online:state === "online"}];
+    return route.fulfill({json:{self:{nodeId:"local", name:"Test"}, nodes}});
+  });
+  await go(link);
+  await title("Machine list unavailable · Files · peer-b · Cyberdeck");
+  const shared = page.url(), initial = await page.evaluate(() => history.length);
+  for (const [result, expected] of [["unknown","Machine not paired · Files · peer-b"],["offline","Machine offline · Files · Peer B"]]) {
+    state = result;
+    await page.getByRole("button",{name:"Retry machine list"}).click();
+    await title(expected + " · Cyberdeck");
+    expect(await page.getByTestId("files-node").inputValue()).toBe("peer-b");
+    expect(fileReads).toBe(0);
+  }
+  state = "online";
+  await page.getByRole("button",{name:"Retry machine list"}).click();
+  await title("a+b.md · /tree-fixture · Files · Peer B · Cyberdeck");
+  await page.getByTestId("status-count").filter({hasText:"1 selected"}).waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(initial);
+  expect(page.url()).toBe(shared);
+  await page.getByTestId("nav-services").click();
+  await page.goBack();
+  await title("a+b.md · /tree-fixture · Files · Peer B · Cyberdeck");
+  state = "unknown";
+  await page.reload();
+  await title("Machine not paired · Files · peer-b · Cyberdeck");
+  expect(page.url()).toBe(shared);
+});
+
+test("Files distinguishes a peer denial from local sign-out and retains the selection through Retry", async () => {
+  let denied = true;
+  const pattern = "**/api/nodes/peer-b/proxy/fs/list?**";
+  await page.route(pattern, route => denied ? route.fulfill({status:401, json:{error:"Peer credential refused"}}) : route.continue());
+  await go("files?node=peer-b&path=%2Ftree-fixture&selected=a%2Bb.md");
+  await title("Access denied · /tree-fixture · Files · Peer B · Cyberdeck");
+  const shared = page.url(), length = await page.evaluate(() => history.length);
+  await page.getByRole("alert").getByText("The selected machine denied access.", {exact:false}).waitFor();
+  denied = false;
+  await page.getByRole("button",{name:"Retry listing"}).click();
+  await page.getByTestId("status-count").filter({hasText:"1 selected"}).waitFor();
+  expect(page.url()).toBe(shared);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  denied = true;
+  await page.route("**/api/status", route => route.fulfill({status:401,json:{error:"Local session expired"}}));
+  await page.getByTitle("Refresh",{exact:true}).click();
+  await title("Locked · Cyberdeck");
+  expect(page.url()).toBe(shared);
+});
+
+test("Files keeps denied peer tree and search reads in their panels after reload", async () => {
+  await page.route("**/api/nodes/peer-b/proxy/fs/**", route => {
+    const url = new URL(route.request().url());
+    const denied = url.pathname.endsWith("/search") || url.searchParams.get("path") === "/tree-fixture/Library";
+    return denied ? route.fulfill({status:401, json:{error:"Peer denial"}}) : route.continue();
+  });
+  await go("files?path=/tree-fixture&node=peer-b&tree=~/Library");
+  await title("Folder unavailable · ~/Library · Files · Peer B · Cyberdeck");
+  await page.getByTestId("file-tree").getByText("The selected machine denied access.",{exact:false}).waitFor();
+  await go("files?path=/tree-fixture&node=peer-b&deep=1&q=report");
+  await title("Search unavailable · report · /tree-fixture · Files · Peer B · Cyberdeck");
+  await page.reload();
+  await page.getByRole("alert").getByText("The selected machine denied access.",{exact:false}).waitFor();
+  await page.goBack();
+  await title("Folder unavailable · ~/Library · Files · Peer B · Cyberdeck");
+});
