@@ -1480,3 +1480,17 @@ unpaired machine keeps its own address, selection, title and machine picker.
 Retry checks the list again at the same link. A denied directory, sidebar or
 search read on a peer checks the serving daemon’s sign-in before opening the
 unlock screen. A recipient who is still signed in can keep using the deck.
+
+### A workflow step’s recorded source
+
+In a Seed run’s **Code** section, each source name links to that step within
+the current run. The nested route uses `code=1&source=<run-id>`. **All workflow
+source** and Back return to the surrounding list. A focused link restores the
+parent run, selected step, signing node, server and document title. Source is
+read as recorded text. In a capped tree, a signed read resolves a named step
+and its ancestors before showing the source. Missing source, denied reads and
+unavailable reads retain the address. Retry repeats the read in place.
+
+After a frozen dependency install and production build, run
+`bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed workflow source'`
+and `bun test tests/navigation-browser.test.ts` to check the December 1 changes.

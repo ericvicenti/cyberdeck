@@ -262,7 +262,7 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       const status=outsideRead, mode=outsideMode;
       if(holdOutside)await new Promise<void>(resolve=>pending.add(resolve));
       if(status!==200)return fail(status,"Archived step unavailable");
-      return ok({_: "GetRunResponse",run:{...run(id,node),rootRunId:mode==="root"?"other":"failed-run",account:mode==="account"?"other":account,depth:id===outsideChild?2:1,parentRunId:id===outsideChild?outsideParent:mode==="cycle"?outsideChild:"failed-run",planStepId:"child-step",title:id===outsideChild?"Archived transform":"Archived batch",error:{code:"ARCHIVED",message:"Archived transformation failed"},status:"failed"}});
+      return ok({_: "GetRunResponse",run:{...run(id,node),rootRunId:mode==="root"?"other":"failed-run",account:mode==="account"?"other":account,depth:id===outsideChild?2:1,parentRunId:id===outsideChild?outsideParent:mode==="cycle"?outsideChild:"failed-run",planStepId:"child-step",title:id===outsideChild?"Archived transform":"Archived batch",sourceText:mode==="malformed" ? {} : "// archived step source",error:{code:"ARCHIVED",message:"Archived transformation failed"},status:"failed"}});
     }
     if (action._ === "ListRuns" && action.rootRunId === "failed-run") {
       const status = graphStatus, malformed = malformedGraph;
@@ -271,7 +271,7 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       if (malformed === "response") return ok({ _: "GetRunResponse" });
       if (malformed === "array") return ok({ _: "ListRunsResponse", runs: {} });
       if (malformed === "root") return ok({ _: "ListRunsResponse", runs: [{ ...run(errorChild, node), rootRunId: "other-run" }] });
-      return ok({ _: "ListRunsResponse", runs: [{ ...run(errorChild, node), rootRunId: "failed-run", parentRunId: "failed-run", depth: 1, planStepId: "child-step", title: `${node} Failed child`, status: "failed", error: { code: "CHILD_ERROR", message: "Recorded child failure", detail: { fixture: "child detail" } } }] });
+      return ok({ _: "ListRunsResponse", runs: [{ ...run(errorChild, node), rootRunId: "failed-run", parentRunId: "failed-run", depth: 1, planStepId: "child-step", title: `${node} Failed child`, sourceText: "// child workflow fixture", status: "failed", error: { code: "CHILD_ERROR", message: "Recorded child failure", detail: { fixture: "child detail" } } }] });
     }
     if (action._ === "GetRun" && id === "detail-run") {
       const status = detailRunStatus, malformed = malformedDetailRun;
@@ -3952,4 +3952,78 @@ test("Seed run history fits a narrow viewport with loading, populated, denied an
      holdHistory=false;for(const release of pending)release();pending.clear();
    }
  }
+}),browserBudget);
+
+test("Seed workflow source links focus the selected child and restore the Code panel on Back", () => fresh(async page => {
+  await page.goto(selectionHref("code=1","peer-a"));
+  const code = page.getByRole("region",{name:"Workflow code"});
+  const link = code.getByRole("link",{name:"peer-a Failed child"});
+  await link.waitFor();
+  expect(await code.locator("pre").count()).toBe(2);
+  const all = page.url(), child = await link.getAttribute("href"), length = await page.evaluate(() => history.length);
+  const query = new URLSearchParams(selectedPath(child!)!.split("?")[1]);
+  expect(query.get("source")).toBe(errorChild);
+  await fresh(async freshTab => {
+    await freshTab.goto(child!);
+    await title(freshTab,"Code · peer-a Failed child · peer-a Review navigation · Seed run · Peer A · Cyberdeck");
+    expect(await freshTab.getByRole("region",{name:"Workflow code"}).locator("pre").allTextContents()).toEqual(["// child workflow fixture"]);
+  });
+  await link.click();
+  await title(page,"Code · peer-a Failed child · peer-a Review navigation · Seed run · Peer A · Cyberdeck");
+  expect(page.url()).toBe(child!);
+  expect(await page.evaluate(() => history.length)).toBe(length+1);
+  await page.goBack();
+  await link.waitFor();
+  expect(page.url()).toBe(all);
+  await page.goForward();
+  await page.reload();
+  await code.getByRole("link",{name:"All workflow source"}).waitFor();
+  expect(await code.locator("pre").allTextContents()).toEqual(["// child workflow fixture"]);
+  await code.getByRole("button",{name:"Code",exact:true}).click();
+  await title(page,selectionTitle("","peer-a"));
+  expect(selectedPath(page.url())).not.toContain("source=");
+  await page.goBack();
+  await code.getByRole("link",{name:"All workflow source"}).click();
+  expect(page.url()).toBe(all);
+}),browserBudget);
+
+test("Seed workflow source links recover signed ancestors outside the tree and retry without running code", () => fresh(async page => {
+  largeGraph=true;outsideRead=403;
+  const start=reads.length;
+  await page.goto(selectionHref("source="+encodeURIComponent(outsideChild),"peer-a"));
+  await title(page,"Access denied · Seed · Peer A · Cyberdeck");
+  const shared=page.url(), length=await page.evaluate(()=>history.length);
+  const code=page.getByRole("region",{name:"Workflow code"});
+  expect(new URLSearchParams(selectedPath(shared)!.split("?")[1]).get("code")).toBe("1");
+  expect(await code.locator("pre").count()).toBe(0);
+  outsideRead=200;await code.getByRole("button",{name:/Retry/}).click();
+  await title(page,"Code · Archived transform · peer-a Review navigation · Seed run · Peer A · Cyberdeck");
+  expect(await code.locator("pre").allTextContents()).toEqual(["// archived step source"]);
+  expect(await page.evaluate(()=>history.length)).toBe(length);
+  expect(page.url()).toBe(shared);
+  const actions=reads.slice(start);
+  for(const id of [outsideChild,outsideParent]) expect(actions.some(row=>row.node==="peer-a" && row.action._==="GetRun" && row.action.runId===id)).toBe(true);
+  expect(actions.some(row=>row.action._==="GetRunJournal")).toBe(false);
+}),browserBudget);
+
+test("Seed workflow source refuses missing, unrelated and malformed source and releases a late read", () => fresh(async page => {
+  await page.goto(selectionHref("source=absent"));
+  await title(page,"Workflow source not found · Seed · Cyberdeck");
+  const code=page.getByRole("region",{name:"Workflow code"});
+  await code.getByRole("alert").waitFor();
+  largeGraph=true;
+  for(const mode of ["account","root","cycle","malformed"]) {
+    outsideMode=mode;await page.goto("about:blank");await page.goto(selectionHref("source="+encodeURIComponent(outsideChild)));
+    await page.waitForFunction(()=>/not found|unavailable/.test(document.title));
+    expect(await code.locator("pre").count()).toBe(0);
+  }
+  outsideMode="";holdOutside=true;await page.goto("about:blank");
+  await page.goto(selectionHref("source="+encodeURIComponent(outsideChild)));
+  await waitInlineFixture(()=>pending.size>0);
+  await title(page,"Loading workflow source · Seed · Cyberdeck");
+  await page.evaluate(url=>location.hash=new URL(url).hash,href("session/two","peer-b"));
+  for(const resolve of pending) resolve();
+  pending.clear();
+  await title(page,"peer-b Second conversation · Seed session · Peer B · Cyberdeck");
+  expect(await code.count()).toBe(0);
 }),browserBudget);
