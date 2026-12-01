@@ -18,7 +18,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req, serv
     if (path === "/api/applications") return Response.json({ applications: [], casework: {
       apps: [{ id: "kitchen-sink", name: "Kitchen sink", description: "Fixture console" }], devices, kiosk: false,
     } });
-    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [] });
+    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [{ id: "another-node", name: "Other host", online: true }] });
     if (path === "/api/casework/pairing") return Response.json({ url: "http://fixture.invalid", key: "fixture-key", qr: "<svg/>" });
     if (path === "/api/casework/demo-qr") return Response.json({ text: "fixture", qr: "<svg/>" });
     if (path === "/api/fs/list") return Response.json({ path: "/", home: "/", parent: null, entries: [], users: {}, groups: {} });

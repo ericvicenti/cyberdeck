@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-11-28. Open coverage is listed with each route owner.
+Updated 2026-12-01. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-11-28.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-01.md`.
 
 ## Source and rollout status
 
