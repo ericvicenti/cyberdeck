@@ -45,6 +45,8 @@ const ID = /^[\w.-]{1,80}$/;
 export const ION_AGENT = "hm://z6MkuBbsB1HbSNXLvJCRCrPhimY6g7tzhr4qvcYKPuSZzhno/ion";
 export const ION_SESSION_URL = (id: string) => `https://agentic.seed.hyper.media/agents/0d941d24-aca1-4eb9-990c-0a41097e9667/sessions/${encodeURIComponent(id)}`;
 const PR_CACHE_MS = 120_000;
+/** Review requests nobody touched for this long are abandoned, not decisions (some date from 2017). */
+export const PR_STALE_MS = 60 * 86400_000;
 
 const dirs = (fleetDir: string) => ({ open: join(fleetDir, "decisions", "open"), done: join(fleetDir, "decisions", "done") });
 const shortHash = (s: string) => createHash("sha1").update(s).digest("hex").slice(0, 10);
@@ -109,11 +111,13 @@ export function ionItems(snapshotJson: unknown, now = Date.now()): DecisionItem[
 }
 
 /** Open PRs waiting for Eric's review, or opened by his agents, as review items for cc. */
-export function prItems(prs: PullRequest[]): DecisionItem[] {
+export function prItems(prs: PullRequest[], now = Date.now()): DecisionItem[] {
   const seen = new Set<string>();
   const out: DecisionItem[] = [];
   for (const p of prs) {
     if (!p?.url || !/^https:\/\/github\.com\//.test(p.url)) continue;
+    const updated = Date.parse(p.updatedAt ?? "");
+    if (Number.isFinite(updated) && now - updated > PR_STALE_MS) continue;
     const id = `pr-${shortHash(p.url)}`;
     if (seen.has(id)) continue;
     seen.add(id);
@@ -136,7 +140,7 @@ export function prItems(prs: PullRequest[]): DecisionItem[] {
 /** Everything still waiting, oldest first; anything with a done record is gone. */
 export function buildQueue(fleetDir: string, extra: { ion?: unknown; prs?: PullRequest[]; now?: number } = {}): DecisionItem[] {
   const done = doneIds(fleetDir);
-  const items = [...readDir(dirs(fleetDir).open), ...ionItems(extra.ion, extra.now), ...prItems(extra.prs ?? [])];
+  const items = [...readDir(dirs(fleetDir).open), ...ionItems(extra.ion, extra.now), ...prItems(extra.prs ?? [], extra.now)];
   const byId = new Map<string, DecisionItem>();
   for (const i of items) if (!done.has(i.id) && !byId.has(i.id)) byId.set(i.id, i);
   return [...byId.values()].sort((a, b) => a.created.localeCompare(b.created));

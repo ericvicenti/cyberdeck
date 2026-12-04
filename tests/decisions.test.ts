@@ -31,9 +31,15 @@ describe("decision queue parts", () => {
   });
 
   test("pull requests are deduplicated across both searches and go to cc", () => {
-    const items = prItems([pr(1), pr(1, "agent"), pr(2, "agent"), { ...pr(3), url: "https://evil.test/3" }]);
+    const items = prItems([pr(1), pr(1, "agent"), pr(2, "agent"), { ...pr(3), url: "https://evil.test/3" }], Date.parse("2026-12-04T00:00:00Z"));
     expect(items.map((i) => i.title)).toEqual(["seed-hypermedia/seed#1: PR 1", "seed-hypermedia/seed#2: PR 2"]);
     expect(items.every((i) => i.kind === "review" && i.suggested === "cc")).toBe(true);
+  });
+
+  test("pull requests untouched for 60 days are left out", () => {
+    const now = Date.parse("2026-12-04T00:00:00Z");
+    const items = prItems([{ ...pr(4), updatedAt: "2017-05-01T00:00:00Z" }, { ...pr(5), updatedAt: "2026-11-20T00:00:00Z" }], now);
+    expect(items.map((i) => i.title)).toEqual(["seed-hypermedia/seed#5: PR 5"]);
   });
 
   test("the queue merges sources oldest first and hides everything with a done record", () => {
@@ -44,10 +50,11 @@ describe("decision queue parts", () => {
       writeFileSync(join(dir, "decisions", "open", "a.json"), JSON.stringify({ id: "a", title: "Filed", created: "2026-12-04T12:00:00Z" }));
       writeFileSync(join(dir, "decisions", "open", "bad.json"), "{nope");
       const prs = [pr(7)];
-      const before = buildQueue(dir, { prs, ion: snapshot([{ title: "Ion asks" }]) });
+      const now = Date.parse("2026-12-04T13:00:00Z");
+      const before = buildQueue(dir, { prs, now, ion: snapshot([{ title: "Ion asks" }]) });
       expect(before.map((i) => i.source)).toEqual(["pr", "ion", "deck"]);
       writeFileSync(join(dir, "decisions", "done", `${before[0].id}.json`), "{}");
-      expect(buildQueue(dir, { prs, ion: snapshot([{ title: "Ion asks" }]) }).map((i) => i.source)).toEqual(["ion", "deck"]);
+      expect(buildQueue(dir, { prs, now, ion: snapshot([{ title: "Ion asks" }]) }).map((i) => i.source)).toEqual(["ion", "deck"]);
     } finally { cleanup(); }
   });
 
