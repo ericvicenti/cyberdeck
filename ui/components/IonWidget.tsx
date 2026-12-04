@@ -110,6 +110,7 @@ export function IonWidget({ node }: { node: string }) {
               <a className="text-cyan-300 hover:underline" href={h.links.review} target="_blank" rel="noopener">Today's review</a>
               <a className="text-cyan-300 hover:underline" href={h.links.work} target="_blank" rel="noopener">Work table</a>
               <a className="text-cyan-300 hover:underline" href={h.links.scheduler} target="_blank" rel="noopener">Scheduler</a>
+              <a className="text-cyan-300 hover:underline" href={h.links.guide} target="_blank" rel="noopener">Your controls</a>
             </div>
           </div>
         </div>

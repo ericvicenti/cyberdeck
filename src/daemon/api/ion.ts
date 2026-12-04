@@ -47,7 +47,7 @@ export type IonHealth = {
   overseer: { last: RoutineLast | null; snapshot: OverseerSnapshot | null; snapshotAgeMs: number | null };
   worker: { last: RoutineLast | null };
   work: WorkSummary | null;
-  links: { oversight: string; work: string; scheduler: string; review: string };
+  links: { oversight: string; guide: string; work: string; scheduler: string; review: string };
 };
 
 const OPEN_STATES = ["running", "queued", "waiting", "blocked"];
@@ -171,7 +171,7 @@ export function buildIonHealth(fleetDir: string | null, work: WorkSummary | null
     overseer: { last: overseer, snapshot, snapshotAgeMs: Number.isFinite(generated) ? now - generated : null },
     worker: { last: worker },
     work,
-    links: { oversight: `${ION_SITE}/ion/oversight`, work: `${ION_SITE}/ion/work`, scheduler: `${ION_SITE}/ion/scheduler`, review: `${ION_SITE}/ion/oversight/reviews/${today}` },
+    links: { oversight: `${ION_SITE}/ion/oversight`, guide: `${ION_SITE}/ion/oversight/guide`, work: `${ION_SITE}/ion/work`, scheduler: `${ION_SITE}/ion/scheduler`, review: `${ION_SITE}/ion/oversight/reviews/${today}` },
   };
 }
 
