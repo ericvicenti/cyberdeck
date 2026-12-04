@@ -17,6 +17,10 @@ let holdRunJournal = false, nestedRunTools = false;
 let earlierWindow = false, earlierHold = false, earlierStatus = 200, earlierMalformed = "";
 let recordedFailureOwner = "";
 let activityCount = 120;
+const currentStep = "review /?&";
+const sessionChecklist = {title:"Editorial checklist", steps:[
+  {id:"outline", label:"Outline", status:"done"}, {id:currentStep, label:"Check the draft", status:"running"}
+]};
 let recordedStatus = 200, recordedMalformed = "", holdRecorded = false, durableOnly = false, recordedEmpty = false, recordedLive = false;
 let runStreamMode = "", runStreamTarget = "";
 let inlineListStatus = 200, inlineCardStatus = 200, holdInlineList = false, malformedInlineList = "", inlineSucceeded = false, malformedInlineCard = "";
@@ -155,7 +159,7 @@ const readActions = new Set(["ListAgents","GetAgent","GetSession","ReadSessionAt
 const ok = (value: unknown) => new Response(cbor.encode(value) as unknown as BodyInit,{headers:{"content-type":"application/cbor"}});
 const fail = (status: number, message: string) => new Response(cbor.encode({_:"Error",message}) as unknown as BodyInit,{status,headers:{"content-type":"application/cbor"}});
 const agent = (id: string, node: string) => ({id,account:inlineShared ? sharedOwner : account,...(inlineShared ? {accessRole:"writer"} : {}),definition:{name:renamed || `${node} ${id === "beta" ? "Beta assistant" : "Alpha assistant"}`,systemPrompt:"Fixture",model:"fixture",modelProvider:"fixture",mcpServers:[]},stateDir:"",status:"idle",createdAt:1,updatedAt:2});
-const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
+const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(id === "plan-only" ? {plan: sessionChecklist} : {}),...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
 const run = (id: string, node: string) => ({id,account,rootRunId:id,depth:0,kind:"workflow",origin:"user",title:`${node} Review navigation`,status:recordedLive && id === "failed-run" ? "running" : "succeeded",createdAt:1,updatedAt:2,finishedAt:2,...(id === "failed-run" ? { status: recordedLive ? "running" : "failed", error: { code: "FIXTURE_ERROR", message: "Recorded root failure", detail: { fixture: "root detail" }, stack: "Error: recorded failure\n at workflow.js:2" }, plan: { steps: [{ id: "child-step", label: "Recorded child step", status: "failed" }] }, sourceText: "// Recorded source\nthrow new Error('fixture');" } : {}),...(id === "activity" ? {sourceText:"// Recorded workflow fixture\nreturn 42;"} : {})});
 const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch(req,server) {
   const url=new URL(req.url),path=url.pathname;
@@ -283,6 +287,9 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       if (malformed === "missing") return ok({ _: "GetRunResponse", run: null });
       if (malformed === "identity") return ok({ _: "GetRunResponse", run: run("wrong-run", node) });
       if (malformed === "plan") return ok({ _: "GetRunResponse", run: { ...run(id, node), plan: { steps: {} } } });
+      if (malformed === "duplicate") return ok({_: "GetRunResponse", run:{...run(id,node), plan:{steps:[
+        {id:"recorded-step", label:"First copy", status:"done"}, {id:"recorded-step", label:"Other copy", status:"failed"}
+      ]}}});
       return ok({ _: "GetRunResponse", run: { ...run(id, node), plan: { steps: [{ id: "recorded-step", label: "Recorded plan step", status: "done" }] } } });
     }
     if (action._ === "GetRun" && id === "review" && runReadStatus !== 200) return fail(runReadStatus, "Run read failed");
@@ -4113,3 +4120,143 @@ for(const host of ["Seed","Sessions"]) test(`Seed outside navigation ${host} kee
   expect(await page.evaluate(()=>history.length)).toBe(length+1);
   await page.goBack();await title(page,inlineErrorTitle());await page.locator("[data-seed-inline-error]").waitFor();
 }),browserBudget);
+
+const planTitle = (label: string, owner: string) => `${label} · Plan step · peer-b ${owner} · Seed · Peer B · Cyberdeck`;
+
+function planSessionLink(view: string, sessionId: string, values: Record<string, string> = {}) {
+  const params = new URLSearchParams(values);
+  return view === "Seed" ? href(`session/${sessionId}${params.size ? "?" + params : ""}`, "peer-b")
+    : `${server.url}#/term?${new URLSearchParams({session:"seed-" + sessionId, node:"peer-b", ...values})}`;
+}
+
+for (const view of ["Seed", "Sessions"]) {
+  test(`Seed plan step ${view} restores a session checklist with no run or child and retains the composer`, () => fresh(async page => {
+    inlineComposerAvailable = true;
+    await page.goto(planSessionLink(view, "plan-only"));
+    const link = page.getByRole("link", {name:"Plan step: Check the draft"});
+    const composer = page.locator('[contenteditable="true"]').first();
+    await composer.fill("Keep my checklist draft");
+    const shared = await link.getAttribute("href");
+    const before = await page.evaluate(() => history.length);
+    await link.click();
+    await title(page, planTitle("Check the draft", "First conversation"));
+    const detail = page.getByRole("dialog");
+    await detail.getByText("Step 2 of 2 · running").waitFor();
+    expect(page.url()).toBe(shared!);
+    expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    await page.goBack();
+    await detail.waitFor({state:"hidden"});
+    expect(await composer.innerText()).toContain("Keep my checklist draft");
+    await page.goForward();
+    await title(page, planTitle("Check the draft", "First conversation"));
+    await page.reload();
+    await detail.getByText("Editorial checklist").waitFor();
+    await fresh(async tab => {
+      await tab.goto(shared!);
+      await title(tab, planTitle("Check the draft", "First conversation"));
+      await tab.getByRole("dialog").getByRole("heading", {name:"Check the draft"}).waitFor();
+    });
+    await page.keyboard.press("Escape");
+    await detail.waitFor({state:"hidden"});
+    await page.goBack();
+    await title(page, planTitle("Check the draft", "First conversation"));
+  }), browserBudget);
+
+  test(`Seed plan step ${view} scopes a recorded step to its signed session, run and account`, () => fresh(async page => {
+    inlineShared = true;
+    const selection = {panel:"plan",step:"inline-step","plan-run":inlineIds[0]};
+    const link = planSessionLink(view, "inline", selection);
+    await page.goto(planSessionLink(view, "inline"));
+    const row = page.getByRole("link", {name:"Plan step: Recorded inline step"}).first();
+    const actualLink = await row.getAttribute("href");
+    await row.click();
+    await title(page, planTitle("Recorded inline step", "First conversation"));
+    expect(page.url()).toBe(actualLink!);
+    await page.goto(link);
+    await title(page, planTitle("Recorded inline step", "First conversation"));
+    await page.getByRole("dialog").getByText("Step 1 of 1 · failed").waitFor();
+    for (const malformed of ["owner", "account"]) {
+      malformedInlineCard = malformed;
+      await page.reload();
+      await title(page, "Plan step not found · Seed · Peer B · Cyberdeck");
+      expect(await page.getByRole("dialog").getByText("Recorded inline step").count()).toBe(0);
+    }
+    malformedInlineCard = ""; inlineCardStatus = 403;
+    await page.reload();
+    await title(page, "Access denied · Seed · Peer B · Cyberdeck");
+    const before = await page.evaluate(() => history.length);
+    inlineCardStatus = 200;
+    await page.getByRole("dialog").getByRole("button", {name:"Retry"}).click();
+    await title(page, planTitle("Recorded inline step", "First conversation"));
+    expect(await page.evaluate(() => history.length)).toBe(before);
+  }), browserBudget);
+
+  test(`Seed plan step ${view} canonicalizes invalid step IDs without selecting the current plan`, () => fresh(async page => {
+    for (const query of [{panel:"plan",step:"","plan-run":"ignored"},{panel:"plan",step:"inline-step","plan-run":"\u0000"}]) {
+      await page.goto(planSessionLink(view, "inline", query));
+      await title(page, "peer-b First conversation · Seed session · Peer B · Cyberdeck");
+      expect(page.url()).not.toContain("plan-run");
+      expect(await page.getByRole("dialog").count()).toBe(0);
+    }
+  }), browserBudget);
+}
+
+test("Seed plan step restores run-local details, a nested transcript workflow and the original Back destination", () => fresh(async page => {
+  const parent = detailHref("Sessions", "workflow-details", [workflowId], "peer-b");
+  await page.goto(parent);
+  const target = page.getByRole("link", {name:"Plan step: Recorded plan step"});
+  const link = await target.getAttribute("href");
+  const before = await page.evaluate(() => history.length);
+  await target.click();
+  await title(page, planTitle("Recorded plan step", "Review navigation"));
+  expect(page.url()).toBe(link!);
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await page.reload();
+  await page.getByRole("dialog").getByText("Step 1 of 1 · done").waitFor();
+  await page.goBack();
+  await title(page, detailTitle(1, "peer-b"));
+  await target.waitFor();
+  await page.goForward();
+  await title(page, planTitle("Recorded plan step", "Review navigation"));
+  await fresh(async tab => {
+    await tab.goto(link!);
+    await title(tab, planTitle("Recorded plan step", "Review navigation"));
+    await tab.getByRole("dialog").getByText("Step 1 of 1 · done").waitFor();
+  });
+}), browserBudget);
+
+test("Seed plan step rejects an absent or ambiguous step and retains the signed run error through Retry", () => fresh(async page => {
+  const address = href("run/detail-run?step=recorded-step","peer-b");
+  await page.goto(href("run/detail-run?step=missing","peer-b"));
+  await title(page,"Plan step not found · Seed · Peer B · Cyberdeck");
+  malformedDetailRun = "duplicate";
+  await page.goto("about:blank"); await page.goto(address);
+  await title(page,"Plan step unavailable · Seed · Peer B · Cyberdeck");
+  const canonical = page.url(), before = await page.evaluate(() => history.length);
+  malformedDetailRun = "";
+  await page.getByRole("dialog").getByRole("button",{name:"Retry"}).click();
+  await title(page,planTitle("Recorded plan step","Review navigation"));
+  detailRunStatus = 403; await page.reload();
+  await title(page,"Access denied · Seed · Peer B · Cyberdeck");
+  expect(await page.getByRole("dialog").count()).toBe(0);
+  detailRunStatus = 200;
+  await page.getByRole("button",{name:"Retry"}).click();
+  await title(page,planTitle("Recorded plan step","Review navigation"));
+  expect(page.url()).toBe(canonical);
+  expect(await page.evaluate(() => history.length)).toBe(before);
+}), browserBudget);
+
+test("Seed plan step binds external server reads to the selected node and releases late reads after leaving", () => fresh(async page => {
+  const address = href(`run/detail-run?server=${encodeURIComponent(server.url+"seed-fixture/external")}&step=recorded-step`, "peer-b");
+  await page.goto(address);
+  await title(page,"Recorded plan step · Plan step · external Review navigation · Seed · Peer B · Cyberdeck");
+  const start = reads.length;
+  holdDetailRun = true; await page.reload();
+  await waitInlineFixture(() => pending.size > 0);
+  await page.evaluate(url => location.hash = new URL(url).hash, href("session/two","peer-a"));
+  holdDetailRun = false;
+  for (const release of pending) release(); pending.clear();
+  await title(page,"peer-a Second conversation · Seed session · Peer A · Cyberdeck");
+  expect(await page.getByRole("dialog").count()).toBe(0);
+  expect(reads.slice(start).some(row => row.node === "external" && row.action.runId === "detail-run")).toBe(true);
+}), browserBudget);

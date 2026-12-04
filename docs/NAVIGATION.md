@@ -1542,3 +1542,22 @@ focus can move from a Seed or Sessions error popover onto a route link.
 Following the link adds one history entry, so Back returns to the open error.
 Run the `primary navigation exposes` and `Seed outside navigation` browser
 cases to repeat these checks.
+
+### Seed plan steps
+
+A checklist row can link to its details even when it has no child run. The link
+uses the stored step ID. In a run the parameter is `step`. In Seed and Sessions
+transcripts, `panel=plan&step=…` opens the step over the existing composer.
+Recorded cards add `plan-run` to identify the checklist that was visible.
+A row with an attached child keeps its existing child action and has a separate
+**Step details** link. A nested workflow with its own run opens on the same
+signing node and server. Back restores the originating transcript selection.
+
+Signed reads resolve the checklist and its current status. A recorded card
+must belong to the displayed session and its account. Missing steps, ambiguous
+IDs and denied reads keep the link and report the failure. A legacy checklist
+without a run owner refers to the current plan in that session. If the service
+reuses a step ID in another ownerless plan, the link shows the current step.
+
+Repeat after building with
+`bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed plan step|Seed workflow steps' --timeout 90000`.

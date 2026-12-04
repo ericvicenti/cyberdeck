@@ -28,6 +28,12 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
       case "session-list": return selected.key === "agent" && selected.agentId === outcome.agentId && (!selected.tab || selected.tab === "sessions") && String(selected.sessionPages || 1) === outcome.path;
       case "agent": return selected.key === "agent" && selected.agentId === outcome.agentId;
       case "session": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId;
+      case "plan-step": {
+        if (selected.key !== "agent-session" && selected.key !== "agent-run" || !selected.stepId) return false;
+        const session = selected.key === "agent-session";
+        return (!session || selected.panel === "plan") && (session ? selected.sessionId : selected.runId) === outcome.owner
+          && JSON.stringify([selected.key, session ? selected.planRunId || "" : "", selected.stepId]) === outcome.path;
+      }
       case "workflow-error": return (selected.key === "agent-session" && selected.sessionId === outcome.owner || selected.key === "agent-run" && selected.runId === outcome.owner) && selected.workflowError === outcome.path;
       case "session-runs": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId && selected.panel === "runs" && String(selected.runPage || 1) === outcome.path;
       case "session-attachment": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId && selected.panel === "attachment" && JSON.stringify([selected.eventId, selected.attachmentId]) === outcome.path;
@@ -183,6 +189,12 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
       : disclosure?.error ? failure(disclosure.error, disclosure.name || "Workflow source")
       : route.sourceRunId ? !source || source.pending ? "Loading workflow source · Seed" : `Code · ${source.name || route.sourceRunId} · ${run.name?.trim() || route.runId} · Seed run`
       : `${runDetails?.pending ? "Waiting for selected tools · " : ""}${route.expandedDetails?.length ? `${route.expandedDetails.length} tool detail${route.expandedDetails.length === 1 ? "" : "s"} · ` : ""}${runTools?.pending ? "Waiting for tool calls · " : ""}${disclosure?.pending ? "Waiting for activity · " : ""}${route.runCode ? "Code · " : ""}${route.runTools ? `Tool calls ${route.runTools === "open" ? "open" : "collapsed"} · ` : ""}${route.activityThrough ? `Activity through ${disclosure?.name || route.activityThrough} · ` : ""}${route.runActivity ? route.activityEntries?.length ? `${route.activityEntries.length} activity entr${route.activityEntries.length === 1 ? "y" : "ies"} · ` : route.activityThrough ? "" : "Activity · " : ""}${run.name?.trim() || route.runId} · Seed run`;
+  }
+  if ((route.key === "agent-run" || route.key === "agent-session" && route.panel === "plan") && route.stepId && !run?.error && !session?.error) {
+    const plan = get("plan-step");
+    title = plan?.error ? failure(plan.error, "Plan step")
+      : !plan || plan.pending ? "Loading plan step · Seed"
+      : `${plan.name || route.stepId} · Plan step · ${run?.name || session?.name || (route.key === "agent-run" ? route.runId : route.sessionId)} · Seed`;
   }
   if ((route.key === "agent-session" || route.key === "agent-run") && route.workflowError && !session?.error && !run?.error && !history?.error && !history?.pending && workflow) {
     title = workflow.error ? failure(workflow.error, "Workflow error") : workflow.pending ? "Loading workflow error · Seed" : `Error · ${workflow.name || "Workflow step"} · Seed workflow`;
