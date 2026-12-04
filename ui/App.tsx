@@ -3,7 +3,7 @@ import { refreshRouteTitle, routeHash } from "./lib/navigation";
 import { useEffect, useLayoutEffect, useState } from "react";
 import { parseHash, navigate, api, type Route } from "./lib/api";
 import { useFleet, useOverview } from "./lib/fleet";
-import { ShieldIcon, ServerIcon, FolderIcon, TerminalIcon, GitIcon, LayersIcon, BotIcon, PulseIcon, GridIcon, CloudIcon, MicIcon, SeedIcon } from "./lib/icons";
+import { ShieldIcon, ServerIcon, FolderIcon, TerminalIcon, GitIcon, LayersIcon, BotIcon, PulseIcon, GridIcon, CloudIcon, MicIcon, SeedIcon, InboxIcon } from "./lib/icons";
 import { RetainedView } from "./components/RetainedView";
 import { Cloud } from "./views/Cloud";
 import { Applications } from "./views/Applications";
@@ -13,6 +13,7 @@ import { Home } from "./views/Home";
 import { Storage } from "./views/Storage";
 import { Desk } from "./views/Desk";
 import { Projects } from "./views/Projects";
+import { Decisions } from "./views/Decisions";
 import { Agents } from "./views/Agents";
 import { Services } from "./views/Services";
 import { Data } from "./views/Data";
@@ -30,6 +31,7 @@ const SeedAgents = lazy(() => import("./views/SeedAgents"));
 
 const NAV = [
   { view: "fleet", label: "Home", icon: ServerIcon },
+  { view: "decisions", label: "Decisions", icon: InboxIcon },
   { view: "controls", label: "Controls", icon: GridIcon },
   { view: "desktop", label: "Desktop", icon: GridIcon },
   { view: "applications", label: "Applications", icon: GridIcon },
@@ -113,6 +115,7 @@ export function App() {
       {route.view === "controls" && <Controls />}
       {route.view === "fleet" && <Home params={route.params} onLocked={lock} />}
       {route.view === "storage" && <Storage params={route.params} onLocked={lock} />}
+      {route.view === "decisions" && <Decisions onLocked={lock} />}
       {route.view === "projects" && <Projects params={route.params} onLocked={lock} />}
       {route.view === "seed" && <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading Seed agents…</div>}><SeedAgents params={route.params} key={`seed-${nodeId}`} /></Suspense>}
       {route.view === "agents" && <Agents params={route.params} onLocked={lock} />}

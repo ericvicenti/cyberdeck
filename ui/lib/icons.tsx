@@ -160,3 +160,11 @@ export const MicIcon = (p: P) => (
 export const MusicIcon = (p: P) => (
   <svg {...base(p)}><path d="M9 18V5l12-2v13M9 9l12-2" /><ellipse cx="6" cy="18" rx="3" ry="3" /><ellipse cx="18" cy="16" rx="3" ry="3" /></svg>
 );
+
+/** The decision queue: an inbox tray. */
+export const InboxIcon = (p: P) => (
+  <svg {...base(p)}>
+    <path d="M4 13l2.5-7h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5z" />
+    <path d="M4 13h4.5l1.5 2.5h4l1.5-2.5H20" />
+  </svg>
+);

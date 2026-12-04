@@ -37,6 +37,7 @@ import { registerSessionRoutes, parseLastJson } from "./api/sessions";
 import { registerNetworkRoutes } from "./api/network";
 import { registerDashboardRoutes } from "./api/dashboard";
 import { registerIonRoutes } from "./api/ion";
+import { registerDecisionRoutes } from "./api/decisions";
 import { registerBrowserRoutes } from "./api/browser";
 import { registerCloudRoutes } from "./api/cloud";
 import { browsers } from "./browser";
@@ -263,6 +264,7 @@ export function createServer(db: Database, cfg: CyberdeckConfig, token: string, 
   // Live sessions (daemon-owned PTYs). tmux-backed ones survive restarts; a
   // self-update is deferred while plain pty sessions are still running.
   const sessions = new SessionManager(db);
+  registerDecisionRoutes(app, control.fleetDir, sessions);
   sessions.recover().catch((err) => console.error("session recovery failed:", err));
   setUpdateGuard(() => { const n = sessions.fragileCount(); return n ? `${n} live session(s) would be killed` : null; });
   registerSessionRoutes(app, sessions, upgradeWebSocket, (c) => Boolean(authByReq.get(c.req.raw)), seed, {
