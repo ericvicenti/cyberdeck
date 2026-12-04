@@ -2649,6 +2649,12 @@ for(const view of ["Seed","Sessions"]){
   const switchBefore=await page.evaluate(()=>history.length);
   await page.locator(`[data-seed-inline-error-trigger=${JSON.stringify(inlineIds[1])}]`).click({position:{x:4,y:4}});await title(page,"Error · Recorded second run · Seed session · Cyberdeck");expect(await page.evaluate(()=>history.length)).toBe(switchBefore+1);
   await page.goBack();await title(page,inlineErrorTitle());await page.goForward();await title(page,"Error · Recorded second run · Seed session · Cyberdeck");
+  // Radix may return focus to the old trigger after the new popover has
+  // mounted during traversal. This focus transfer is not a dismissal.
+  const restoredHash=await page.evaluate(()=>location.hash);
+  await page.locator(`[data-seed-inline-error-trigger=${JSON.stringify(inlineIds[0])}]`).evaluate(el=>(el as HTMLElement).focus());
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  expect(await page.evaluate(()=>location.hash)).toBe(restoredHash);
   expect(await composer.inputValue()).toBe("Keep this error draft");expect(await composer.evaluate(el=>(el as any).__errorOwner)).toBe("same composer");expect(subscriptions.length).toBe(subCount);expect(reads.length).toBe(readCount);
   const before=await page.evaluate(()=>history.length);await page.getByTestId("nav-data").click();await title(page,"Data · Cyberdeck");expect(await page.evaluate(()=>history.length)).toBe(before+1);
   await page.goBack();await title(page,"Error · Recorded second run · Seed session · Cyberdeck");
