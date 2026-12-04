@@ -1,7 +1,7 @@
-import { updateParams, useRouteTitle } from "../lib/navigation";
+import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiOn, postOn, navigate, routeNode } from "../lib/api";
-import { useFleetQuery, useOverview, projectDirs } from "../lib/fleet";
+import { ApiError, apiOn, postOn } from "../lib/api";
+import { useFleet, useFleetQuery, useOverview, projectDirs } from "../lib/fleet";
 import { nodeHealth } from "../../src/shared/fleetview";
 import { NodePicker, NodeStrip, NodeTag } from "../components/NodePicker";
 import { Panel, Empty } from "./Projects";
@@ -13,72 +13,132 @@ const QUICK: [string, string][] = [["Enter", "Enter"], ["Esc", "Escape"], ["Tab"
 
 function flatten(nodes: Node[], out: Node[] = []): Node[] { for (const n of nodes) { out.push(n); flatten(n.children, out); } return out; }
 
+function validTree(value: Tree) {
+  function validNode(n: Node): boolean {
+    return !!n && ["window","workspace","pane","surface"].includes(n.kind) && typeof n.ref === "string" &&
+      (n.uuid == null || typeof n.uuid === "string") && (n.title == null || typeof n.title === "string") &&
+      Array.isArray(n.children) && n.children.every(validNode);
+  }
+  return !!value && typeof value.available === "boolean" && (value.available === false ||
+    typeof value.running === "boolean" && Array.isArray(value.tree) && value.tree.every(validNode));
+}
+
 /** cmux on every machine that runs it, in one tree; a surface is `${node}:${ref}` and every
  *  command goes to the machine that owns it. URL: `#/cmux?surface=<ref>&node=<id>`. */
 export function Cmux({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
-  const trees = useFleetQuery<Tree>("/api/cmux/tree", { intervalMs: 5000, onLocked });
+  const trees = useFleetQuery<Tree>("/api/cmux/tree", { intervalMs: 5000, onLocked, validate: validTree });
   const { overview } = useOverview();
   const surfaceRef = params.get("surface") ?? "";
-  const surfaceNode = routeNode(params);
-  const [screen, setScreen] = useState("");
+  const fleet = useFleet();
+  const nodeParam = params.get("node");
+  const surfaceNode = nodeParam === "self" ? "" : nodeParam ?? "";
+  const creating = params.get("panel") === "new";
+  const target = params.get("target");
+  const formOwner = target === "self" ? "" : target ?? surfaceNode;
+  const [screenRead, setScreenRead] = useState<{key:string; text:string; error?:string}>();
+  const [screenAttempt, setScreenAttempt] = useState(0);
   const scrollback = params.get("scrollback") === "1";
   const setScrollback = (value: boolean) => updateParams({ scrollback: value ? "1" : null });
-  const [input, setInput] = useState("");
+  const [drafts, setDrafts] = useState<Record<string,string>>({});
   const [msg, setMsg] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ node: "", name: "", cwd: "", command: "" });
+  const [forms, setForms] = useState<Record<string,{name:string; cwd:string; command:string}>>({});
+  const form = forms[formOwner] ?? {name:"", cwd:"", command:""};
+  const setForm = (value: typeof form) => setForms(old => ({...old, [formOwner]:value}));
   const screenRef = useRef<HTMLPreElement>(null);
   const dirs = useMemo(() => projectDirs(overview), [overview]);
 
   // machines by what they said: running cmux, installed but not running, not installed, no answer
-  const machines = useMemo(() => trees.results.map((r) => ({ node: r.node.id, nodeName: r.node.name, tree: r.data, error: r.error, loading: r.loading && !r.data })), [trees.results]);
-  const running = machines.filter((m) => m.tree?.available && m.tree.running);
+  const machines = useMemo(() => trees.results.map((r) => ({ node: r.node.id, nodeName: r.node.name, tree: r.data, error: r.error, online:r.online, status:r.status, loading: r.loading && !r.data })), [trees.results]);
+  const running = machines.filter((m) => m.online && !m.error && m.tree?.available && m.tree.running);
   const health = useMemo(() => nodeHealth(trees.results), [trees.results]);
   const runningTargets = useMemo(() => trees.targets.filter((t) => running.some((m) => m.node === t.id)), [trees.targets, running]);
   const allSurfaces = useMemo(() => running.flatMap((m) => flatten(m.tree!.tree).filter((n) => n.kind === "surface").map((n) => ({ node: m.node, nodeName: m.nodeName, n }))), [running]);
   const workspaceCount = running.reduce((n, m) => n + flatten(m.tree!.tree).filter((x) => x.kind === "workspace").length, 0);
   const answered = machines.some((m) => !m.loading);
 
-  // default selection: the active surface of the first machine that answered (replace, not push)
-  const selected = allSurfaces.find((s) => s.node === surfaceNode && s.n.ref === surfaceRef) ?? null;
+  const selected = allSurfaces.find(s => s.node === surfaceNode && (s.n.uuid === surfaceRef || s.n.ref === surfaceRef)) ?? null;
+  const candidates = nodeParam == null ? allSurfaces : allSurfaces.filter(s => s.node === surfaceNode);
+  const preferred = candidates.find(s => s.n.active) ?? candidates.find(s => s.n.selected) ?? candidates[0];
+  const defaultNode = preferred?.node, defaultRef = preferred?.n.uuid || preferred?.n.ref;
   useEffect(() => {
-    if (surfaceRef || !allSurfaces.length) return;
-    const first = allSurfaces.find((s) => s.n.active) ?? allSurfaces.find((s) => s.n.selected) ?? allSurfaces[0];
-    updateParams({ surface: first.n.ref, node: first.node || null }, "replace");
-  }, [surfaceRef, allSurfaces.length]);
-  const select = (node: string, ref: string) => navigate("cmux", { surface: ref, node: node || undefined, ...(scrollback ? { scrollback: "1" } : {}) });
+    if (creating) return;
+    if (selected?.n.uuid && surfaceRef !== selected.n.uuid) {
+      updateParams({surface:selected.n.uuid}, "replace");
+    } else if (!surfaceRef && defaultRef) {
+      updateParams({surface:defaultRef, node:defaultNode || null}, "replace");
+    }
+  }, [creating, selected?.n.uuid, surfaceRef, nodeParam, defaultRef, defaultNode]);
+  const surfaceHref = (node: string, n: Node) => routeHash("cmux", {
+    surface:n.uuid || n.ref, ...(node ? {node} : {}), ...(scrollback ? {scrollback:"1"} : {})
+  });
   const workspaceOf = (node: string, ref: string): Node | undefined => { const m = running.find((x) => x.node === node); if (!m) return undefined; for (const w of flatten(m.tree!.tree).filter((n) => n.kind === "workspace")) if (flatten(w.children).some((n) => n.ref === ref)) return w; return undefined; };
   const surfaceMachine = machines.find((m) => m.node === surfaceNode);
-  const missingSurface = !!surfaceRef && answered && !selected && (!surfaceMachine || !surfaceMachine.loading);
-  useRouteTitle(missingSurface ? "Surface not found · cmux" : answered && running.length === 0 ? "cmux unavailable" : selected ? `${selected.n.title ?? surfaceRef} · cmux${selected.node ? ` · ${selected.nodeName}` : ""}` : undefined);
+  function ownerProblem(id: string) {
+    const machine = machines.find(m => m.node === id);
+    if (id && !fleet.fleet) return fleet.error ? "Machine list unavailable" : "";
+    if (!machine) return "Machine not found";
+    if (!machine.online) return "Machine offline";
+    if (machine.status === 401 || machine.status === 403) return "Access denied";
+    if (machine.error) return "Workspace tree unavailable";
+    if (machine.loading) return "";
+    if (!machine.tree?.available || !machine.tree.running) return "cmux unavailable";
+    return "";
+  }
+  const ownerError = (surfaceRef || nodeParam) && ownerProblem(surfaceNode);
+  const treeProblem = ownerError || (surfaceRef && !selected && surfaceMachine?.tree?.running && !surfaceMachine.loading ? "Surface not found" : "");
+  const formProblem = creating ? ownerProblem(formOwner) : "";
+  const screenKey = JSON.stringify([selected?.node, selected?.n.uuid || selected?.n.ref, scrollback]);
+  const screen = screenRead?.key === screenKey ? screenRead.text : "";
+  const screenProblem = screenRead?.key === screenKey ? screenRead.error : "";
+  const draftKey = JSON.stringify([selected?.node, selected?.n.uuid || selected?.n.ref]);
+  const input = drafts[draftKey] || "";
+  const setInput = (text: string) => setDrafts(old => ({...old, [draftKey]:text}));
+  const formNode = runningTargets.find(t => t.id === formOwner);
+  const formName = trees.targets.find(t => t.id === formOwner)?.name || formOwner || "this machine";
+  const problem = creating ? formProblem : treeProblem || screenProblem;
+  useRouteTitle(problem ? `${problem} · cmux` : creating ? `New workspace on ${formName} · cmux` :
+    selected ? `${selected.n.title || selected.n.ref} · cmux${selected.node ? ` · ${selected.nodeName}` : ""}` :
+    nodeParam || surfaceRef ? `${surfaceRef || "Surfaces"} · cmux · ${surfaceMachine?.nodeName || surfaceNode || "this machine"}` :
+    answered && !trees.loading && running.length === 0 ? "cmux unavailable" : undefined);
+  const retry = () => { void fleet.refresh(); trees.refresh(); setScreenAttempt(n => n + 1); };
 
   useEffect(() => {
-    setScreen("");
+    setScreenRead(undefined);
     if (!selected) return;
-    let alive = true;
+    let alive = true, reading = false;
     const { node, n } = selected;
     const tick = async () => {
-      try { const r = await apiOn<{ text: string }>(node, `/api/cmux/screen?surface=${encodeURIComponent(n.ref)}&lines=${scrollback ? 1000 : 200}${scrollback ? "&scrollback=1" : ""}`); if (alive) setScreen(r.text); } catch (e) { if (alive) setScreen(`(${e instanceof Error ? e.message : e})`); }
+      if (reading) return;
+      reading = true;
+      try {
+        const r = await apiOn<{text:string}>(node, `/api/cmux/screen?surface=${encodeURIComponent(n.uuid || n.ref)}&lines=${scrollback ? 1000 : 200}${scrollback ? "&scrollback=1" : ""}`, {signal:AbortSignal.timeout(10000)});
+        if (typeof r?.text !== "string") throw new Error("Invalid screen");
+        if (alive) setScreenRead({key:screenKey, text:r.text});
+      } catch (e) {
+        if (alive) setScreenRead({key:screenKey, text:"", error:e instanceof ApiError && [401,403].includes(e.status) ? "Screen access denied" : "Screen unavailable"});
+      } finally { reading = false; }
     };
-    tick();
-    const iv = setInterval(() => { if (document.visibilityState === "visible") tick(); }, 1500);
+    void tick();
+    const iv = setInterval(() => { if (document.visibilityState === "visible") void tick(); }, 1500);
     return () => { alive = false; clearInterval(iv); };
-  }, [selected?.node, selected?.n.ref, scrollback]);
+  }, [screenKey, screenAttempt]);
   useEffect(() => { if (screenRef.current) screenRef.current.scrollTop = screenRef.current.scrollHeight; }, [screen]);
 
   const act = async (label: string, fn: () => Promise<unknown>) => {
     try { const r: any = await fn(); setMsg(r?.ok === false ? `${label}: ${r.error}` : `${label}: ok`); setTimeout(trees.refresh, 400); } catch (e) { setMsg(`${label} failed: ${e instanceof Error ? e.message : e}`); }
   };
-  const send = () => { if (!selected) return; const text = input; setInput(""); act(`send to ${selected.nodeName}`, () => postOn(selected.node, "/api/cmux/send", { surface: selected.n.ref, text, enter: true })); };
-  const key = (k: string) => selected && act(k, () => postOn(selected.node, "/api/cmux/key", { surface: selected.n.ref, key: k }));
+  const send = () => { if (!selected) return; const text = input; setInput(""); act(`send to ${selected.nodeName}`, () => postOn(selected.node, "/api/cmux/send", { surface: selected.n.uuid || selected.n.ref, text, enter: true })); };
+  const key = (k: string) => selected && act(k, () => postOn(selected.node, "/api/cmux/key", { surface: selected.n.uuid || selected.n.ref, key: k }));
   const ws = selected ? workspaceOf(selected.node, selected.n.ref) : undefined;
-  const formNode = runningTargets.find((t) => t.id === form.node) ?? runningTargets[0];
+  const closeForm = () => updateParams({panel:null, target:null});
 
-  const renderNode = (node: string, n: Node, depth: number) => (
-    <div key={`${node}:${n.ref}`}>
+  const renderNode = (node: string, n: Node, depth: number): React.ReactNode => {
+    const children = flatten(n.children);
+    const surface = n.kind === "surface" ? n : children.find(c => c.kind === "surface" && (c.active || c.selected)) ?? children.find(c => c.kind === "surface");
+    return (
+      <div key={`${node}:${n.ref}`}>
       {n.kind !== "window" && (
-        <button
-          onClick={() => { if (n.kind === "surface") select(node, n.ref); else { const first = flatten(n.children).find((x) => x.kind === "surface" && (x.selected || x.active)) ?? flatten(n.children).find((x) => x.kind === "surface"); if (first) select(node, first.ref); } }}
+        <a href={surface ? surfaceHref(node, surface) : undefined}
           className={`hud-row flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-[11px] ${selected?.node === node && selected.n.ref === n.ref ? "bg-sky-500/10 text-zinc-100" : "text-zinc-400 hover:text-zinc-100"}`}
           style={{ paddingLeft: 8 + depth * 14 }}
           data-testid={`cmux-${n.kind}`}
@@ -87,13 +147,14 @@ export function Cmux({ params, onLocked }: { params: URLSearchParams; onLocked: 
           <span className="shrink-0 font-mono text-[10px] text-zinc-600">{n.ref}</span>
           {n.type && n.type !== "terminal" && <span className="hud-badge px-1 text-[9px]">{n.type}</span>}
           <span className="min-w-0 flex-1 truncate font-mono">{n.title ?? (n.kind === "pane" ? "pane" : "")}</span>
-        </button>
+        </a>
       )}
       {n.children.map((c) => renderNode(node, c, n.kind === "window" ? depth : depth + 1))}
     </div>
   );
+  };
 
-  const idle = machines.filter((m) => !m.loading && !(m.tree?.available && m.tree.running));
+  const idle = machines.filter(m => !m.loading && (!m.online || !!m.error || !m.tree?.running));
 
   return (
     <div className="h-full overflow-auto">
@@ -106,23 +167,28 @@ export function Cmux({ params, onLocked }: { params: URLSearchParams; onLocked: 
           <div className="flex flex-wrap items-center gap-2">
             {msg && <span className="text-[11px] text-zinc-400" data-testid="cmux-msg">{msg}</span>}
             <NodeStrip health={health} testId="cmux-nodes" />
-            {running.length > 0 && <button onClick={() => setCreating((v) => !v)} className="hud-badge neon px-3 py-1.5 hover:bg-sky-500/10">New workspace</button>}
+            {running.length > 0 && <button aria-expanded={creating} onClick={() => creating ? closeForm() : updateParams({panel:"new", target:surfaceNode || (nodeParam || selected ? "self" : runningTargets[0]?.id || "self")})} className="hud-badge neon px-3 py-1.5 hover:bg-sky-500/10">New workspace</button>}
           </div>
         </header>
-        {missingSurface && <p role="alert" className="mt-4">Surface not found: {surfaceRef} on {surfaceMachine?.nodeName ?? (surfaceNode || "this machine")}. Select an available surface.</p>}
-        {creating && formNode && (
-          <form className="hud-card mt-4 grid gap-2 p-4 sm:grid-cols-[auto_160px_1fr_1fr_auto]" onSubmit={(e) => { e.preventDefault(); act(`new workspace on ${formNode.name}`, () => postOn(formNode.id, "/api/cmux/workspace", { name: form.name, cwd: form.cwd, command: form.command, focus: false })); setCreating(false); }}>
-            <NodePicker value={formNode.id} onChange={(node) => setForm({ ...form, node })} targets={runningTargets} testId="cmux-new-node" title="which machine's cmux" />
+        {problem && <div role="alert" className="mt-4">{problem} · {creating ? formName : surfaceMachine?.nodeName || surfaceNode || "this machine"}{!creating && surfaceRef ? ` · ${surfaceRef}` : ""} <button type="button" className="hud-badge px-2 py-1" onClick={retry}>Retry</button></div>}
+        {creating && (
+          <form aria-label="New workspace" className="hud-card mt-4 grid gap-2 p-4 sm:grid-cols-[auto_160px_1fr_1fr_auto]" onSubmit={(e) => {
+            e.preventDefault();
+            if (!formNode || formProblem) return;
+            void act(`new workspace on ${formNode.name}`, () => postOn(formNode.id, "/api/cmux/workspace", { ...form, focus:false }));
+            closeForm();
+          }}>
+            <NodePicker value={formOwner} onChange={(node) => updateParams({target:node || "self"})} targets={trees.targets.filter(t => t.id === formOwner || runningTargets.some(r => r.id === t.id))} testId="cmux-new-node" title="which machine's cmux" />
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="name" className="rounded-sm border border-zinc-700 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 outline-none" />
-            <input list="cmux-dirs" value={form.cwd} onChange={(e) => setForm({ ...form, cwd: e.target.value })} placeholder={`cwd on ${formNode.name} (absolute path)`} className="rounded-sm border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none" />
+            <input list="cmux-dirs" value={form.cwd} onChange={(e) => setForm({ ...form, cwd: e.target.value })} placeholder={`cwd on ${formName} (absolute path)`} className="rounded-sm border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none" />
             <datalist id="cmux-dirs">{dirs.map((d) => <option key={d} value={d} />)}</datalist>
             <input value={form.command} onChange={(e) => setForm({ ...form, command: e.target.value })} placeholder="command (optional), e.g. claude --dangerously-skip-permissions" className="rounded-sm border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none" />
-            <button className="hud-badge neon-green px-3 py-1.5">Create</button>
+            <div className="flex gap-2"><button disabled={!formNode || !!formProblem} className="hud-badge neon-green px-3 py-1.5">Create</button><button type="button" onClick={closeForm} className="hud-badge px-2 py-1">Cancel</button></div>
           </form>
         )}
         {idle.length > 0 && (
           <div className="mt-4 text-[11px] text-zinc-500" data-testid="cmux-idle">
-            {idle.map((m) => <span key={m.node} className="mr-4">{m.nodeName}: {m.error && !m.tree ? `no answer (${m.error})` : !m.tree?.available ? "cmux not installed" : m.tree.error ?? "cmux not running"}</span>)}
+            {idle.map((m) => <span key={m.node} className="mr-4">{m.nodeName}: {m.error ? `no answer (${m.error})` : !m.tree?.available ? "cmux not installed" : m.tree.error ?? "cmux not running"}</span>)}
           </div>
         )}
         {answered && !trees.loading && running.length === 0 && <div className="mt-6 hud-card p-6 text-sm text-zinc-400">No reachable machine is running cmux. Install it from cmux.dev on a Mac in the fleet; it appears here as soon as that machine answers.</div>}
@@ -149,7 +215,7 @@ export function Cmux({ params, onLocked }: { params: URLSearchParams; onLocked: 
                 </div>
               }
             >
-              {!selected && <Empty>{surfaceRef ? `No surface ${surfaceRef} on ${surfaceMachine?.nodeName ?? "that machine"}.` : "Select a surface on the left."}</Empty>}
+              {!selected && <Empty>{treeProblem || (surfaceRef ? "Reading selected surface…" : "Select a surface on the left.")}</Empty>}
               {selected && (
                 <>
                   <pre ref={screenRef} className="hud-cursor max-h-[55vh] min-h-[200px] w-full overflow-auto whitespace-pre rounded-sm border border-sky-500/10 bg-[#07080c] p-3 font-mono text-[11px] leading-snug text-zinc-200" data-testid="cmux-screen">{screen || " "}</pre>

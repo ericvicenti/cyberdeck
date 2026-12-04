@@ -40,6 +40,28 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "cloud") {
+    const first = new URLSearchParams(params);
+    for (const key of [...params.keys()]) params.delete(key);
+    for (const key of ["node","profile","url","q","conversation","provider","page"]) {
+      const value = first.get(key);
+      if (!value || key === "node" && value === "self" || key === "profile" && value === "chatgpt" || key === "provider" && (!first.get("conversation") || value === "chatgpt")) continue;
+      if (key === "page" && (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < 2)) continue;
+      params.set(key, value);
+    }
+  }
+  if (view === "cmux") {
+    const { surface, node, panel, target, scrollback } = Object.fromEntries(
+      ["surface", "node", "panel", "target", "scrollback"].map(key => [key, params.get(key)]));
+    for (const key of [...params.keys()]) params.delete(key);
+    if (surface) params.set("surface", surface);
+    if (node && (node !== "self" || !surface)) params.set("node", node);
+    if (scrollback === "1") params.set("scrollback", "1");
+    if (panel === "new") {
+      params.set("panel", "new");
+      params.set("target", target || node || "self");
+    }
+  }
   if (view === "files") canonicalizeFileParams(params);
   if (view === "remote" || view === "desktop") {
     const mode = params.get("mode"), node = params.get("node");

@@ -1063,3 +1063,143 @@ test("primary navigation exposes native links on desktop and mobile, including o
   expect(await data.getAttribute("aria-current")).toBe("page");
   await page.goBack();await title("Controls · Cyberdeck");expect(page.url()).toBe(source);
 },45000);
+
+test("cmux waits for a named node and canonicalizes its default to a stable surface without an extra history entry", async () => {
+  const uuid = "74ee4efb-192f-4656-8a74-e7592b9a02d4";
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/nodes/peer-a/proxy/cmux/tree", async route => {
+    await wait;
+    await route.fulfill({ json:{available:true, running:true, tree:[{kind:"surface", ref:"surface:2", uuid, title:"Owned shell", active:true, children:[]}]} });
+  });
+  await go("cmux?node=peer-a&noise=discard");
+  await page.getByTestId("cmux-host-Test").waitFor();
+  expect(await param("surface")).toBeNull();
+  const length = await page.evaluate(() => history.length);
+  release();
+  await title("Owned shell · cmux · Peer A · Cyberdeck");
+  expect(await param("node")).toBe("peer-a");
+  expect(await param("surface")).toBe(uuid);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  expect(await param("noise")).toBeNull();
+  await page.reload(); await title("Owned shell · cmux · Peer A · Cyberdeck");
+  expect(await page.getByTestId("cmux-host-Peer A").getByRole("link").getAttribute("href")).toContain(uuid);
+});
+
+test("cmux workspace form and target survive reload, new tabs and history while drafts stay private to their machine", async () => {
+  await go("cmux?node=peer-a&surface=s1"); await title("First shell · cmux · Peer A · Cyberdeck");
+  await page.getByRole("button",{name:"New workspace"}).click();
+  await title("New workspace on Peer A · cmux · Cyberdeck");
+  await page.getByPlaceholder("name",{exact:true}).fill("untitled draft");
+  await page.getByTestId("cmux-new-node").selectOption("peer-b");
+  await title("New workspace on Peer B · cmux · Cyberdeck");
+  expect(await page.getByPlaceholder("name",{exact:true}).inputValue()).toBe("");
+  const address = page.url();
+  const tab = await browser.newPage();
+  try {
+    await tab.goto(address); await tab.waitForFunction(() => document.title === "New workspace on Peer B · cmux · Cyberdeck");
+    expect(await tab.getByTestId("cmux-new-node").inputValue()).toBe("peer-b");
+  } finally { await tab.close(); }
+  await page.goBack(); await title("New workspace on Peer A · cmux · Cyberdeck");
+  expect(await page.getByPlaceholder("name",{exact:true}).inputValue()).toBe("untitled draft");
+  expect(page.url()).not.toContain("draft");
+  await page.goForward(); await page.reload(); await title("New workspace on Peer B · cmux · Cyberdeck");
+  await page.getByRole("button",{name:"Cancel"}).click(); await title("First shell · cmux · Peer A · Cyberdeck");
+  await page.goBack(); await title("New workspace on Peer B · cmux · Cyberdeck");
+  expect(mutations.filter(p => p.includes("/cmux/"))).toEqual([]);
+});
+
+for (const [failure, expected] of [["denied","Access denied"],["invalid","Workspace tree unavailable"],["unknown","Machine not found"],["offline","Machine offline"]] as const) {
+  test(`cmux ${failure} target keeps its link and cannot redirect creation to another running machine`, async () => {
+    const target = failure === "unknown" ? "unpaired" : "peer-a";
+    let failed = true;
+    if (failure === "denied" || failure === "invalid") await page.route("**/api/nodes/peer-a/proxy/cmux/tree", route =>
+      failed ? route.fulfill(failure === "denied" ? {status:403,json:{error:"Denied"}} : {json:{available:true,running:true,tree:[null]}}) : route.continue());
+    if (failure === "offline") await page.route("**/api/fleet/nodes", route => route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:[{id:"peer-a",name:"Peer A",online:false}]}}));
+    await go("cmux?panel=new&target="+target); await title(expected+" · cmux · Cyberdeck");
+    expect(await page.getByTestId("cmux-new-node").inputValue()).toBe(target);
+    expect(await page.getByRole("button",{name:"Create",exact:true}).isDisabled()).toBe(true);
+    const url = page.url(), historySize = await page.evaluate(() => history.length);
+    if (failure === "denied" || failure === "invalid") {
+      failed = false; await page.getByRole("button",{name:"Retry"}).click();
+      await title("New workspace on Peer A · cmux · Cyberdeck");
+      expect(await page.getByRole("button",{name:"Create",exact:true}).isEnabled()).toBe(true);
+    } else await page.reload();
+    expect(page.url()).toBe(url); expect(await page.evaluate(() => history.length)).toBe(historySize);
+    expect(mutations.filter(p => p.includes("/cmux/"))).toEqual([]);
+  });
+}
+
+test("cmux surface drafts and denied screens belong to the selected terminal through Back and Forward", async () => {
+  await page.route("**/api/nodes/peer-a/proxy/cmux/screen?*", route => route.fulfill({status:403,json:{error:"Denied"}}));
+  await go("cmux?surface=s1"); await title("First shell · cmux · Cyberdeck");
+  await page.getByTestId("cmux-input").fill("unsent private text");
+  await page.getByTestId("cmux-host-Peer A").getByTestId("cmux-surface").filter({hasText:"First shell"}).click();
+  await title("Screen access denied · cmux · Cyberdeck");
+  expect(await page.getByTestId("cmux-input").inputValue()).toBe("");
+  expect(await page.getByTestId("cmux-screen").innerText()).not.toContain("screen s1");
+  await page.goBack(); await title("First shell · cmux · Cyberdeck");
+  expect(await page.getByTestId("cmux-input").inputValue()).toBe("unsent private text");
+  await page.goForward(); await title("Screen access denied · cmux · Cyberdeck");
+  expect(mutations.filter(p => p.includes("/cmux/"))).toEqual([]);
+});
+
+test("Cloud archive pages, queries and named conversations restore without starting a browser profile", async () => {
+  const count = browserConnections.length;
+  const rows = Array.from({length:302},(_,i) => ({
+    id:"arch-"+String(i).padStart(3,"0"),title:"Archived "+i,updated:"2026-12-01",tool:"chatgpt",messages:1,url:"https://chatgpt.com/"
+  }));
+  const routed = async (target:Page) => target.route("**/api/cloud/chatgpt/conversations?*", route =>
+    route.fulfill({json:new URL(route.request().url()).searchParams.get("q") === "none" ? [] : rows}));
+  await routed(page);
+  await go("cloud?q=Archived");await title("Search: Archived · Cloud · Cyberdeck");
+  await page.getByRole("link",{name:"Next page"}).click();
+  await title("Search: Archived · Page 2 · Cloud · Cyberdeck");
+  await page.getByRole("link",{name:/Archived 301/}).waitFor();
+  expect(await page.getByRole("link",{name:/Archived 299/}).count()).toBe(0);
+  const shared = page.url(), tab = await browser.newPage();
+  try {
+    await routed(tab); await tab.goto(shared);
+    await tab.getByRole("link",{name:/Archived 300/}).waitFor();
+    expect(await tab.title()).toBe("Search: Archived · Page 2 · Cloud · Cyberdeck");
+  } finally { await tab.close(); }
+  await page.reload();await title("Search: Archived · Page 2 · Cloud · Cyberdeck");
+  await page.getByRole("link",{name:/Archived 301/}).click();await page.getByText("Body for arch-301",{exact:true}).waitFor();
+  await page.goBack();await title("Search: Archived · Page 2 · Cloud · Cyberdeck");
+  await page.getByPlaceholder("search titles").fill("none");await title("Search: none · Cloud · Cyberdeck");
+  await page.getByText("No matching conversations.").waitFor();expect(await param("page")).toBeNull();
+  await page.goBack();await title("Search: Archived · Page 2 · Cloud · Cyberdeck");
+  await go("cloud?page=4");await title("Archive page not found · Cloud · Cyberdeck");
+  expect(await param("page")).toBe("4");expect(browserConnections.length).toBe(count);
+});
+
+for (const resource of ["conversation","profiles","archive"] as const) {
+  test(`Cloud peer ${resource} denial stays on its URL and retries against the selected machine`, async () => {
+    const path = resource === "conversation" ? "/cloud/chatgpt/conversations/conversation-b" : resource === "profiles" ? "/browser/profiles" : "/cloud/chatgpt/conversations?*";
+    let failed = true, reads = 0;
+    await page.route("**/api/nodes/peer-a/proxy"+path, route => {
+      reads++;
+      return failed ? route.fulfill({status:401,json:{error:"Peer denied"}}) : route.continue();
+    });
+    const suffix = resource === "conversation" ? "&conversation=conversation-b" : resource === "archive" ? "&q=needle" : "";
+    await go("cloud?node=peer-a"+suffix);
+    const label = resource === "conversation" ? "Conversation" : resource === "profiles" ? "Browser" : "Archive";
+    await title(label+" access denied · Cloud · Cyberdeck");
+    const address = page.url(), size = await page.evaluate(() => history.length);
+    failed = false;
+    await page.getByRole("button",{name:"Retry "+(resource === "profiles" ? "browser" : resource),exact:true}).click();
+    await title((resource === "conversation" ? "Conversation B" : resource === "archive" ? "Search: needle" : "Peer A")+" · Cloud · Cyberdeck");
+    expect(page.url()).toBe(address);expect(await page.evaluate(() => history.length)).toBe(size);
+    expect(reads).toBeGreaterThan(1);
+  });
+}
+
+test("Cloud preserves unknown and offline node links and never reads a conversation under an unknown provider", async () => {
+  const seen = requests.length;
+  await go("cloud?node=gone&conversation=private");await title("Machine not found · Cloud · Cyberdeck");
+  await page.route("**/api/fleet/nodes", route => route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:[{id:"peer-a",name:"Peer A",online:false}]}}));
+  await go("cloud?node=peer-a&conversation=private");await title("Machine offline · Cloud · Cyberdeck");
+  await go("cloud?provider=missing&conversation=private");await title("Archive provider not found · Cloud · Cyberdeck");
+  expect(requests.slice(seen).some(p => p.endsWith("/conversations/private"))).toBe(false);
+  expect(mutations.filter(p => p.includes("/cloud/"))).toEqual([]);
+});
