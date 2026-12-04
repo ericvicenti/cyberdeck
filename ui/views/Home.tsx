@@ -19,6 +19,7 @@ import type { CodexResets } from "../../src/daemon/codexrpc";
 import { apiOn, startSession } from "../lib/sessions";
 import { Widget, Meter, StackBar, DayBars, HUD, severity, fmtIn, fmtDuration, fmtInt } from "../components/Widgets";
 import { VolumeControl, useAudio } from "../components/VolumeControl";
+import { IonWidget } from "../components/IonWidget";
 
 type NodeStatus = {
   nodeName: string;
@@ -540,6 +541,8 @@ export function Home({ params, onLocked }: { params: URLSearchParams; onLocked: 
         <NetworkMap params={params} />
 
         <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="dashboard">
+          {/* Ion first: the agent that develops Seed, watched by cc on Clipper (asked of the machine the Deck is read from) */}
+          {control !== undefined && control !== null && <IonWidget node={deckSource?.node ?? ""} />}
           {/* row 1: usage, backup */}
           <UsageWidget title="Claude Code + Fable" usage={cc.usage} testId="widget-claude" node={cc.m.id} nodeName={cc.m.name} isSelf={cc.m.self} onRefresh={refreshUsage(cc.m)} />
           <UsageWidget title="Codex" usage={cx.usage} testId="widget-codex" node={cx.m.id} nodeName={cx.m.name} isSelf={cx.m.self} onRefresh={refreshUsage(cx.m)} />

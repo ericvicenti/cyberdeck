@@ -36,6 +36,7 @@ import { nodeStatus } from "./status";
 import { registerSessionRoutes, parseLastJson } from "./api/sessions";
 import { registerNetworkRoutes } from "./api/network";
 import { registerDashboardRoutes } from "./api/dashboard";
+import { registerIonRoutes } from "./api/ion";
 import { registerBrowserRoutes } from "./api/browser";
 import { registerCloudRoutes } from "./api/cloud";
 import { browsers } from "./browser";
@@ -255,6 +256,7 @@ export function createServer(db: Database, cfg: CyberdeckConfig, token: string, 
   // Seed's own agents UI in the browser: signing stays here, requests reach the agents server through us.
   registerSeedAgentsRoutes(app, seed, { token, upgradeWebSocket, isFullAuth, getNode: (id) => db.query("SELECT * FROM nodes WHERE id = ?").get(id) as import("./api/fleet").NodeRow | null });
   registerDashboardRoutes(app, db, cfg);
+  registerIonRoutes(app, control.fleetDir);
   const network = registerNetworkRoutes(app, db, cfg);
   registerMcpRoutes(app, db, cfg, control, { status, version: VERSION, kiosk, announce: (input) => seed.announce(input), control: (action) => seed.control(action), delegate: (task, title) => seed.delegate(task, title), delegateResult: (id) => seed.delegateResult(id) });
 
