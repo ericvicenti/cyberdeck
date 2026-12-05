@@ -32,7 +32,7 @@ export function useSeedReadOutcome(host: SeedAgentsHost | null, route: SeedAgent
         if (selected.key !== "agent-session" && selected.key !== "agent-run" || !selected.stepId) return false;
         const session = selected.key === "agent-session";
         return (!session || selected.panel === "plan") && (session ? selected.sessionId : selected.runId) === outcome.owner
-          && JSON.stringify([selected.key, session ? selected.planRunId || "" : "", selected.stepId]) === outcome.path;
+          && JSON.stringify([selected.key, session ? selected.planRunId || "" : "", selected.stepId, session ? selected.planRef || "" : ""]) === outcome.path;
       }
       case "workflow-error": return (selected.key === "agent-session" && selected.sessionId === outcome.owner || selected.key === "agent-run" && selected.runId === outcome.owner) && selected.workflowError === outcome.path;
       case "session-runs": return selected.key === "agent-session" && selected.sessionId === outcome.sessionId && selected.panel === "runs" && String(selected.runPage || 1) === outcome.path;

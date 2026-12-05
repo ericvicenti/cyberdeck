@@ -1555,14 +1555,22 @@ A row with an attached child keeps its existing child action and has a separate
 **Step details** link. A nested workflow with its own run opens on the same
 signing node and server. Back restores the originating transcript selection.
 
-Signed reads resolve the checklist and its current status. A recorded card
-must belong to the displayed session and its account. Missing steps, ambiguous
-IDs and denied reads keep the link and report the failure. A legacy checklist
-without a run owner refers to the current plan in that session. If the service
-reuses a step ID in another ownerless plan, the link shows the current step.
+A run-owned checklist uses a signed read scoped to the session and account.
+A newly shared step from an ownerless checklist gets a `plan-ref`. When the
+displayed transcript contains the matching `plan` or `update_plan` call, the
+reference includes its sequence and a digest of the normalized checklist.
+Opening that link reads the recorded input, including its original statuses,
+even after another checklist reuses the step ID. The dialog labels it **Recorded
+plan update**. A denied or mismatched read keeps the URL and offers Retry.
+
+Without a matching transcript event, the reference identifies the current
+checklist by its title and ordered step IDs and labels. Status can advance.
+Replacing that checklist gives the link a missing state. Older links that
+contain only a step ID still follow the current session plan. Each link also
+requires access to its signing node and account.
 
 Repeat after building with
-`bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed plan step|Seed workflow steps' --timeout 90000`.
+`bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed legacy plan|Seed plan step|Seed workflow steps' --timeout 90000`.
 
 
 ### cmux surface and workspace links

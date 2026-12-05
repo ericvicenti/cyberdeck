@@ -1,8 +1,14 @@
 diff --git a/chunks/index-ZHWGA37c.js b/chunks/index-ZHWGA37c.js
-index 46d2a63..e314b3b 100644
+index 46d2a63..656e390 100644
 --- a/chunks/index-ZHWGA37c.js
 +++ b/chunks/index-ZHWGA37c.js
-@@ -21335,10 +21335,15 @@ const hue = [
+@@ -1,3 +1,5 @@
++import { sha256 as seedPlanSha256 } from "@noble/hashes/sha2.js";
++import { bytesToHex as seedPlanHex } from "@noble/hashes/utils.js";
+ import { jsx as f, Fragment as ze, jsxs as A } from "react/jsx-runtime";
+ import * as P from "react";
+ import pe, { createContext as cn, useContext as Yt, useSyncExternalStore as Q5, useCallback as it, useState as ee, useEffect as xe, useLayoutEffect as Tu, lazy as K5, useRef as ge, useMemo as Ce, Suspense as dT, forwardRef as wl, createElement as io, memo as G5, useId as W5, Fragment as fT, isValidElement as hT, cloneElement as gW, useReducer as yW, useImperativeHandle as Y5 } from "react";
+@@ -21335,10 +21337,15 @@ const hue = [
    key: ne("site-settings-emails"),
    accountUid: $().optional()
  }), Kue = j({
@@ -20,7 +26,7 @@ index 46d2a63..e314b3b 100644
  }), Rq = j({
    key: ne("agent"),
    agentId: $(),
-@@ -21346,15 +21351,45 @@ const hue = [
+@@ -21346,15 +21353,46 @@ const hue = [
    tab: Rt(["sessions", "triggers", "memory", "tools", "prompt", "collaborators", "settings"]).optional(),
    triggerId: $().optional(),
    /** Memory tab: the file to open, so a `~/memory/…` link in a tool row lands on that file. */
@@ -46,6 +52,7 @@ index 46d2a63..e314b3b 100644
 +  panel: Rt(["prompt", "message", "tool", "context", "handoff", "attachment", "runs", "plan"]).optional(),
 +  stepId: $().optional(),
 +  planRunId: $().optional(),
++  planRef: $().optional(),
 +  runPage: et().int().min(1).max(4).optional(),
 +  attachmentId: $().optional(),
 +  eventId: $().optional(),
@@ -68,7 +75,7 @@ index 46d2a63..e314b3b 100644
    serverUrl: $().optional(),
    agentId: $().optional()
  }), Xue = j({
-@@ -22466,20 +22501,20 @@ function SN(e, t) {
+@@ -22466,20 +22504,20 @@ function SN(e, t) {
    if (typeof e != "string" && e.key === "notifications")
      return `/hm/notifications${e.view ? `?view=${e.view}` : ""}`;
    if (typeof e != "string" && e.key === "agents")
@@ -85,7 +92,7 @@ index 46d2a63..e314b3b 100644
    if (typeof e != "string" && e.key === "agent-session") {
      const s = [];
 -    return e.serverUrl && s.push(`server=${encodeURIComponent(e.serverUrl)}`), e.agentId && s.push(`agent=${encodeURIComponent(e.agentId)}`), `/hm/agents/session/${encodeURIComponent(e.sessionId)}${s.length ? `?${s.join("&")}` : ""}`;
-+    return e.serverUrl && s.push(`server=${encodeURIComponent(e.serverUrl)}`), e.agentId && s.push(`agent=${encodeURIComponent(e.agentId)}`), s.push(...seedInlineStates(e).map(value => `inline-calls=${encodeURIComponent(value)}`)), s.push(...seedInlineSelections(e.inlineRunDetails).map(value => `inline-detail=${encodeURIComponent(value)}`)), !e.panel && e.inlineRunTool && seedInlineSelections([e.inlineRunTool])[0] && s.push(`inline-tool=${encodeURIComponent(seedInlineSelections([e.inlineRunTool])[0])}`), !e.panel && !e.inlineRunTool && seedInlineSelections([e.inlineRunError])[0] && s.push(`inline-error=${encodeURIComponent(seedInlineSelections([e.inlineRunError])[0])}`), s.push(...seedThinkingIds(e.expandedThinking || []).map(id => `thinking=${encodeURIComponent(id)}`)), s.push(...seedThinkingIds(e.expandedDetails || []).map(id => `detail=${encodeURIComponent(id)}`)), s.push(...seedHandoffIds(e.expandedHandoffs || []).map(id => `handoff=${encodeURIComponent(id)}`)), s.push(...seedTriggerSections(e.expandedTriggerContext || []).map(id => `trigger-context=${id}`)), e.panel && s.push(`panel=${e.panel}`), e.panel === "plan" && s.push(`step=${encodeURIComponent(e.stepId)}`), e.panel === "plan" && e.planRunId && s.push(`plan-run=${encodeURIComponent(e.planRunId)}`), e.panel === "runs" && [2, 3, 4].includes(e.runPage) && s.push(`run-page=${e.runPage}`), e.eventId && s.push(`event=${encodeURIComponent(e.eventId)}`), e.panel === "attachment" && e.eventId && e.attachmentId && s.push("attachment=" + encodeURIComponent(e.attachmentId)), e.panel === "tool" && e.toolId && s.push(`tool=${encodeURIComponent(e.toolId)}`), e.panel === "tool" && e.toolId && ["input", "output", "both"].includes(e.fullPayload) && s.push(`full=${e.fullPayload}`), s.push(...seedWorkflowErrorQuery(e)), `/hm/agents/session/${encodeURIComponent(e.sessionId)}${s.length ? `?${s.join("&")}` : ""}`;
++    return e.serverUrl && s.push(`server=${encodeURIComponent(e.serverUrl)}`), e.agentId && s.push(`agent=${encodeURIComponent(e.agentId)}`), s.push(...seedInlineStates(e).map(value => `inline-calls=${encodeURIComponent(value)}`)), s.push(...seedInlineSelections(e.inlineRunDetails).map(value => `inline-detail=${encodeURIComponent(value)}`)), !e.panel && e.inlineRunTool && seedInlineSelections([e.inlineRunTool])[0] && s.push(`inline-tool=${encodeURIComponent(seedInlineSelections([e.inlineRunTool])[0])}`), !e.panel && !e.inlineRunTool && seedInlineSelections([e.inlineRunError])[0] && s.push(`inline-error=${encodeURIComponent(seedInlineSelections([e.inlineRunError])[0])}`), s.push(...seedThinkingIds(e.expandedThinking || []).map(id => `thinking=${encodeURIComponent(id)}`)), s.push(...seedThinkingIds(e.expandedDetails || []).map(id => `detail=${encodeURIComponent(id)}`)), s.push(...seedHandoffIds(e.expandedHandoffs || []).map(id => `handoff=${encodeURIComponent(id)}`)), s.push(...seedTriggerSections(e.expandedTriggerContext || []).map(id => `trigger-context=${id}`)), e.panel && s.push(`panel=${e.panel}`), e.panel === "plan" && s.push(`step=${encodeURIComponent(e.stepId)}`), e.panel === "plan" && e.planRunId && s.push(`plan-run=${encodeURIComponent(e.planRunId)}`), e.panel === "plan" && !e.planRunId && seedValidPlanRef(e.planRef) && s.push(`plan-ref=${e.planRef}`), e.panel === "runs" && [2, 3, 4].includes(e.runPage) && s.push(`run-page=${e.runPage}`), e.eventId && s.push(`event=${encodeURIComponent(e.eventId)}`), e.panel === "attachment" && e.eventId && e.attachmentId && s.push("attachment=" + encodeURIComponent(e.attachmentId)), e.panel === "tool" && e.toolId && s.push(`tool=${encodeURIComponent(e.toolId)}`), e.panel === "tool" && e.toolId && ["input", "output", "both"].includes(e.fullPayload) && s.push(`full=${e.fullPayload}`), s.push(...seedWorkflowErrorQuery(e)), `/hm/agents/session/${encodeURIComponent(e.sessionId)}${s.length ? `?${s.join("&")}` : ""}`;
    }
    if (typeof e != "string" && e.key === "agent-run") {
      const s = [];
@@ -94,7 +101,7 @@ index 46d2a63..e314b3b 100644
    }
    if (typeof e != "string" && e.key === "site-settings")
      return t?.hmUrlHref ? $v(e) : Ob(e, { hostname: null, originHomeId: t?.originHomeId });
-@@ -22709,11 +22744,81 @@ function yde(e) {
+@@ -22709,11 +22747,86 @@ function yde(e) {
    }, t;
  }
  const vde = Rq.shape.tab.unwrap().options;
@@ -126,10 +133,15 @@ index 46d2a63..e314b3b 100644
 +  const value = seedWorkflowError(route.workflowError, route.expandedDetails, route.inlineRunDetails);
 +  return value ? ["workflow-error=" + encodeURIComponent(value)] : [];
 +}
++function seedValidPlanRef(value) {
++  return typeof value === "string" && /^[a-f0-9]{64}(?:\.[1-9]\d{0,15})?$/.test(value) &&
++    (!value.includes(".") || Number.isSafeInteger(Number(value.split(".")[1])));
++}
 +function seedSessionPanel(params) {
 +  const panel = params.get("panel");
 +  if (panel === "plan" && seedThinkingIds([params.get("step")]).length &&
-+      (!params.has("plan-run") || seedThinkingIds([params.get("plan-run")]).length)) return panel;
++      (!params.has("plan-run") || seedThinkingIds([params.get("plan-run")]).length) &&
++      (!params.has("plan-ref") || seedValidPlanRef(params.get("plan-ref")))) return panel;
 +  if (panel === "runs") return panel;
 +  if (panel === "attachment" && params.get("event") && /^[0-9a-f]{64}$/.test(params.get("attachment") || "")) return panel;
 +  return panel === "prompt" ? "prompt" : ["message", "context", "handoff"].includes(panel) && params.get("event") ? panel : panel === "tool" && params.get("tool") ? "tool" : undefined;
@@ -177,7 +189,7 @@ index 46d2a63..e314b3b 100644
    }
    if (r[0] === "agent" && r[1]) {
      const i = t.get("tab"), s = vde.find((o) => o === i);
-@@ -22723,20 +22828,51 @@ function Bq(e, t) {
+@@ -22723,20 +22836,52 @@ function Bq(e, t) {
        serverUrl: t.get("server") || void 0,
        tab: s,
        triggerId: t.get("trigger") || void 0,
@@ -206,6 +218,7 @@ index 46d2a63..e314b3b 100644
 +    panel: seedSessionPanel(t),
 +    stepId: seedSessionPanel(t) === "plan" ? t.get("step") : undefined,
 +    planRunId: seedSessionPanel(t) === "plan" ? t.get("plan-run") || undefined : undefined,
++    planRef: seedSessionPanel(t) === "plan" && !t.has("plan-run") ? t.get("plan-ref") || undefined : undefined,
 +    runPage: t.get("panel") === "runs" && /^[2-4]$/.test(t.get("run-page") || "") ? Number(t.get("run-page")) : undefined,
 +    attachmentId: seedSessionPanel(t) === "attachment" ? t.get("attachment") : undefined,
 +    eventId: t.get("event") || void 0,
@@ -232,7 +245,7 @@ index 46d2a63..e314b3b 100644
  }
  function bde(e) {
    return /^https?:\/\/[^/?#]+\/hm\/agents(?:[/?#]|$)/.test(e);
-@@ -58667,10 +58803,11 @@ function yj({
+@@ -58667,10 +58812,11 @@ function yj({
    context: e,
    instructions: t,
    serverUrl: n,
@@ -246,7 +259,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ A("div", { className: "flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1", children: [
        /* @__PURE__ */ f(s, { className: "size-3.5 shrink-0 opacity-70" }),
        /* @__PURE__ */ f("span", { className: "shrink-0", children: "Triggered by" }),
-@@ -58727,7 +58864,7 @@ function yj({
+@@ -58727,7 +58873,7 @@ function yj({
        /* @__PURE__ */ f("pre", { className: "bg-background/60 text-foreground max-h-72 overflow-auto rounded-md border p-2 text-xs whitespace-pre-wrap", children: JSON.stringify(e.activity, null, 2) })
      ] }),
      t ? /* @__PURE__ */ f(oI, { label: "Trigger instructions", children: /* @__PURE__ */ f("p", { className: "bg-background/60 text-foreground rounded-md border p-2 text-xs break-words whitespace-pre-wrap", children: t }) }) : null
@@ -255,7 +268,7 @@ index 46d2a63..e314b3b 100644
  }
  function $Ce({ activity: e }) {
    const t = Bl(), n = Ce(() => UCe(e), [e]);
-@@ -58792,8 +58929,30 @@ function w4({
+@@ -58792,8 +58938,30 @@ function w4({
      }
    ) : /* @__PURE__ */ f("span", { className: r, children: i });
  }
@@ -287,7 +300,7 @@ index 46d2a63..e314b3b 100644
    return /* @__PURE__ */ A(ze, { children: [
      /* @__PURE__ */ A(
        "button",
-@@ -68973,10 +69132,7 @@ function Ul() {
+@@ -68973,10 +69141,7 @@ function Ul() {
  function qRe() {
    const e = Yt(TP), t = nn();
    return (n) => {
@@ -299,7 +312,7 @@ index 46d2a63..e314b3b 100644
      return () => t({
        key: "agent-run",
        runId: n.runId,
-@@ -69163,15 +69319,51 @@ function J0({ handoffMarkdown: e, sources: t }) {
+@@ -69163,15 +69328,51 @@ function J0({ handoffMarkdown: e, sources: t }) {
      ] }) : null
    ] });
  }
@@ -352,7 +365,7 @@ index 46d2a63..e314b3b 100644
        className: Oe(
          "group/controw @container my-1.5 mr-6 rounded-lg border px-2 py-1.5 text-xs",
          e.isError ? "border-destructive/30 bg-destructive/5" : "border-violet-200 bg-violet-50 dark:border-violet-900 dark:bg-violet-950/40"
-@@ -69188,6 +69380,7 @@ function GRe({
+@@ -69188,6 +69389,7 @@ function GRe({
                  {
                    type: "button",
                    title: r ? "Hide handoff" : "Show handoff",
@@ -360,7 +373,7 @@ index 46d2a63..e314b3b 100644
                    "aria-expanded": r,
                    onClick: (h) => {
                      h.stopPropagation(), i((m) => !m);
-@@ -69253,13 +69446,16 @@ function KV({
+@@ -69253,13 +69455,16 @@ function KV({
    projection: e,
    compact: t,
    onOpenPredecessor: n,
@@ -379,7 +392,7 @@ index 46d2a63..e314b3b 100644
        className: Oe(
          "group/controw @container my-1.5 rounded-lg border border-violet-200 bg-violet-50 px-2 py-1.5 text-xs dark:border-violet-900 dark:bg-violet-950/40",
          t ? "" : "mr-6"
-@@ -69276,6 +69472,7 @@ function KV({
+@@ -69276,6 +69481,7 @@ function KV({
                  {
                    type: "button",
                    title: i ? "Hide handoff" : "Show handoff",
@@ -387,7 +400,7 @@ index 46d2a63..e314b3b 100644
                    "aria-expanded": i,
                    onClick: (d) => {
                      d.stopPropagation(), s((u) => !u);
-@@ -69499,9 +69696,9 @@ function cDe(e, t = {}) {
+@@ -69499,9 +69705,9 @@ function cDe(e, t = {}) {
    const i = n.filter((s) => s.kind === "typed-result" && NF(e, s.at)).at(-1);
    return i ? i.at : WE(r) ? r?.settledAt : void 0;
  }
@@ -399,7 +412,7 @@ index 46d2a63..e314b3b 100644
      if (h === void 0) return [];
      const m = d && WE(u) ? u : void 0;
      return [{ run: o, frozenAt: h, plan: m }];
-@@ -69610,13 +69807,15 @@ function fDe(e) {
+@@ -69610,13 +69816,15 @@ function fDe(e) {
    const n = e.match(/<trigger_instructions>\n?([\s\S]*?)\n?<\/trigger_instructions>/)?.[1]?.trim();
    return n || void 0;
  }
@@ -417,7 +430,7 @@ index 46d2a63..e314b3b 100644
    const i = _P(e, t, n);
    return i ? `${i}#event=${encodeURIComponent(r)}` : void 0;
  }
-@@ -69696,7 +69895,7 @@ function sQ(e, t) {
+@@ -69696,7 +69904,7 @@ function sQ(e, t) {
            eventId: u.id,
            sessionId: u.sessionId,
            seq: u.seq,
@@ -426,7 +439,7 @@ index 46d2a63..e314b3b 100644
          }
        });
        continue;
-@@ -69723,7 +69922,7 @@ function sQ(e, t) {
+@@ -69723,7 +69931,7 @@ function sQ(e, t) {
            eventId: u.id,
            sessionId: u.sessionId,
            seq: u.seq,
@@ -435,7 +448,7 @@ index 46d2a63..e314b3b 100644
          }
        };
        n.push(x), r.set(y.id, x);
-@@ -69760,7 +69959,7 @@ function sQ(e, t) {
+@@ -69760,7 +69968,7 @@ function sQ(e, t) {
              eventId: u.id,
              sessionId: u.sessionId,
              seq: u.seq,
@@ -444,7 +457,7 @@ index 46d2a63..e314b3b 100644
            }
          };
          n.push(w), r.set(y.toolCallId, w);
-@@ -69794,7 +69993,7 @@ function sQ(e, t) {
+@@ -69794,7 +70002,7 @@ function sQ(e, t) {
            eventId: u.id,
            sessionId: u.sessionId,
            seq: u.seq,
@@ -453,7 +466,7 @@ index 46d2a63..e314b3b 100644
          }
        });
        continue;
-@@ -70669,7 +70868,8 @@ function Aa(e, t, n) {
+@@ -70669,7 +70877,8 @@ function Aa(e, t, n) {
          accountUid: t,
          action: { _: "ListModelProviders", ...n ? { agentId: n } : {} }
        });
@@ -463,7 +476,7 @@ index 46d2a63..e314b3b 100644
        return r.providers;
      },
      enabled: !!e && !!t,
-@@ -70735,7 +70935,8 @@ function $P(e, t, n) {
+@@ -70735,7 +70944,8 @@ function $P(e, t, n) {
          accountUid: t,
          action: { _: "ListSigningIdentities", ...n ? { agentId: n } : {} }
        });
@@ -473,7 +486,7 @@ index 46d2a63..e314b3b 100644
        return r.identities;
      },
      enabled: !!e && !!t,
-@@ -71178,8 +71379,17 @@ async function wQ(e, t, n) {
+@@ -71178,8 +71388,17 @@ async function wQ(e, t, n) {
    if (r._ !== "GetAgentResponse") throw new Error("Unexpected GetAgent response");
    return Gt().setQueryData(["agents", "detail", e, t, n], r), r;
  }
@@ -492,7 +505,7 @@ index 46d2a63..e314b3b 100644
      queryKey: ["agents", "detail", e, t, n],
      queryFn: async () => {
        if (!e || !t || !n) return null;
-@@ -71188,12 +71398,15 @@ function zP(e, t, n) {
+@@ -71188,12 +71407,15 @@ function zP(e, t, n) {
        return r;
      },
      enabled: !!e && !!t && !!n,
@@ -509,7 +522,7 @@ index 46d2a63..e314b3b 100644
  }
  function xQ(e, t, n, { excludeTriggered: r = !1 } = {}) {
    return Ele({
-@@ -71240,7 +71453,7 @@ function kQ(e, t, n) {
+@@ -71240,7 +71462,7 @@ function kQ(e, t, n) {
    });
  }
  function tMe(e, t, n) {
@@ -518,7 +531,7 @@ index 46d2a63..e314b3b 100644
      queryKey: ["agents", "trigger", e, t, n],
      queryFn: async () => {
        if (!e || !t || !n) return null;
-@@ -71249,9 +71462,13 @@ function tMe(e, t, n) {
+@@ -71249,9 +71471,13 @@ function tMe(e, t, n) {
        return r;
      },
      enabled: !!e && !!t && !!n,
@@ -532,7 +545,7 @@ index 46d2a63..e314b3b 100644
  }
  function nMe(e, t, n, r) {
    return Pr({
-@@ -71268,6 +71485,8 @@ function nMe(e, t, n, r) {
+@@ -71268,6 +71494,8 @@ function nMe(e, t, n, r) {
          return s;
        },
        enabled: !!e && !!t && !!n,
@@ -541,7 +554,7 @@ index 46d2a63..e314b3b 100644
        retry: !1,
        useErrorBoundary: !1
      }))
-@@ -71426,7 +71645,8 @@ function lMe(e, t) {
+@@ -71426,7 +71654,8 @@ function lMe(e, t) {
    });
  }
  function SQ(e, t, n, r) {
@@ -551,7 +564,7 @@ index 46d2a63..e314b3b 100644
      queryKey: ["agents", "memory", e, t, n, "file", r],
      queryFn: async () => {
        if (!e || !t || !n || !r) return null;
-@@ -71442,6 +71662,14 @@ function SQ(e, t, n, r) {
+@@ -71442,6 +71671,14 @@ function SQ(e, t, n, r) {
      retry: !1,
      useErrorBoundary: !1
    });
@@ -566,7 +579,7 @@ index 46d2a63..e314b3b 100644
  }
  function cMe(e, t) {
    return ft({
-@@ -71648,19 +71876,104 @@ function yMe(e, t) {
+@@ -71648,19 +71885,104 @@ function yMe(e, t) {
      }
    });
  }
@@ -673,7 +686,7 @@ index 46d2a63..e314b3b 100644
  }
  function vMe(e, t, n, r, i) {
    return qt({
-@@ -71671,7 +71984,7 @@ function vMe(e, t, n, r, i) {
+@@ -71671,7 +71993,7 @@ function vMe(e, t, n, r, i) {
          accountUid: t,
          action: { _: "GetSessionEvent", sessionId: n, seq: r }
        });
@@ -682,7 +695,7 @@ index 46d2a63..e314b3b 100644
        return s.event;
      },
      enabled: i && !!e && !!t && !!n && r !== void 0,
-@@ -71680,85 +71993,92 @@ function vMe(e, t, n, r, i) {
+@@ -71680,85 +72002,92 @@ function vMe(e, t, n, r, i) {
      useErrorBoundary: !1
    });
  }
@@ -850,7 +863,7 @@ index 46d2a63..e314b3b 100644
  function bMe(e, t, n, r) {
    const i = r?.enabled !== !1 && !!e && !!t && !!n;
    return qt({
-@@ -71766,30 +72086,51 @@ function bMe(e, t, n, r) {
+@@ -71766,30 +72095,51 @@ function bMe(e, t, n, r) {
      queryFn: async () => {
        if (!e || !t || !n) return [];
        const s = await Be({ serverUrl: e, accountUid: t, action: { _: "ListSessions", parentSessionId: n } });
@@ -908,7 +921,7 @@ index 46d2a63..e314b3b 100644
  }
  const IQ = ["succeeded", "failed", "canceled"];
  function K0(e, t, n) {
-@@ -71798,7 +72139,7 @@ function K0(e, t, n) {
+@@ -71798,7 +72148,7 @@ function K0(e, t, n) {
      queryFn: async () => {
        if (!e || !t || !n) return [];
        const r = await Be({ serverUrl: e, accountUid: t, action: { _: "ListRuns", sessionId: n } });
@@ -917,7 +930,7 @@ index 46d2a63..e314b3b 100644
        return r.runs;
      },
      enabled: !!e && !!t && !!n,
-@@ -71811,13 +72152,46 @@ function K0(e, t, n) {
+@@ -71811,13 +72161,46 @@ function K0(e, t, n) {
      useErrorBoundary: !1
    });
  }
@@ -966,7 +979,7 @@ index 46d2a63..e314b3b 100644
        return r.runs;
      },
      enabled: !!e && !!t && !!n,
-@@ -71943,33 +72317,35 @@ async function TQ({
+@@ -71943,33 +72326,35 @@ async function TQ({
      ), l;
    }
  }
@@ -1029,7 +1042,7 @@ index 46d2a63..e314b3b 100644
  }
  function AMe(e) {
    let t = "";
-@@ -72044,31 +72420,58 @@ const XE = { text: "" };
+@@ -72044,31 +72429,58 @@ const XE = { text: "" };
  function SMe(e, t) {
    t._ === "connected" ? aI(e, t.connectedAt, "handshake") : t._ === "append" && "event" in t ? aI(e, t.event.createdAt, "event") : t._ === "append" && aI(e, t.createdAt, "event");
  }
@@ -1092,7 +1105,7 @@ index 46d2a63..e314b3b 100644
              console.warn("[agents/ws] ignored malformed message", {
                serverUrl: e,
                accountUid: t,
-@@ -72079,15 +72482,21 @@ function OQ(e, t, n, r, i) {
+@@ -72079,15 +72491,21 @@ function OQ(e, t, n, r, i) {
            }
          })();
        }), l.addEventListener("error", () => {
@@ -1116,7 +1129,7 @@ index 46d2a63..e314b3b 100644
  }
  function IMe(e, t, n, r) {
    if (!t?.startsWith("sessions/") || n !== t) return e;
-@@ -72167,10 +72576,11 @@ function TMe(e, t, n = EMe) {
+@@ -72167,10 +72585,11 @@ function TMe(e, t, n = EMe) {
    return r >= n && i !== -1 ? [...e.slice(0, i), ...e.slice(i + 1), t] : [...e, t];
  }
  function NMe(e, t, n) {
@@ -1131,7 +1144,7 @@ index 46d2a63..e314b3b 100644
      if (o._ === "change" && o.key.startsWith("runs/")) {
        const l = o.value;
        i((c) => ({ ...c, runs: { ...c.runs, [l.id]: l } })), Ie(["agents", "runs"]);
-@@ -72193,7 +72603,7 @@ function NMe(e, t, n) {
+@@ -72193,7 +72612,7 @@ function NMe(e, t, n) {
          activity: c.activity ? { ...d.activity, [l]: c.activity } : d.activity
        }));
      } else o._ === "error" && a("run subscription error", { message: o.message });
@@ -1140,7 +1153,7 @@ index 46d2a63..e314b3b 100644
  }
  function RQ(e, t, n) {
    Gt().setQueriesData({ queryKey: ["agents", "sessions", e, t] }, (r) => Array.isArray(r) ? r.filter((i) => i.session.id !== n) : r), Gt().setQueriesData(
-@@ -73292,10 +73702,29 @@ function $F(e) {
+@@ -73292,10 +73711,29 @@ function $F(e) {
      }
    ];
  }
@@ -1170,7 +1183,7 @@ index 46d2a63..e314b3b 100644
    async function s(o) {
      try {
        if ((await n.mutateAsync(o))._ !== "DeleteModelProviderResponse") throw new Error("Unexpected delete response");
-@@ -73310,7 +73739,9 @@ function KQ({
+@@ -73310,7 +73748,9 @@ function KQ({
        /* @__PURE__ */ f(wn, { children: "Model providers connect your agents to AI models like Claude, GPT, and Gemini. Add a provider to make its models available when configuring agents." })
      ] }),
      /* @__PURE__ */ A("div", { className: "grid gap-3", children: [
@@ -1181,7 +1194,7 @@ index 46d2a63..e314b3b 100644
          /* @__PURE__ */ A("div", { className: "flex items-center justify-between gap-3", children: [
            /* @__PURE__ */ A("div", { className: "flex items-center gap-3", children: [
              /* @__PURE__ */ f(My, { type: o.type, className: "text-muted-foreground size-5" }),
-@@ -73346,7 +73777,7 @@ function KQ({
+@@ -73346,7 +73786,7 @@ function KQ({
            ) : r.data?.subscriptionAuth === !0 ? /* @__PURE__ */ f(W, { size: "sm", color: "muted", children: "Subscription sign-in is only available from the desktop app. Sign in again there, or delete this provider and use an API key instead." }) : /* @__PURE__ */ f(W, { size: "sm", color: "muted", children: "This server no longer offers subscription sign-in. Delete this provider and use an API key instead." })
          ] }) : null
        ] }, o.id)),
@@ -1190,7 +1203,7 @@ index 46d2a63..e314b3b 100644
      ] }),
      /* @__PURE__ */ f("div", { className: "flex justify-end gap-2", children: /* @__PURE__ */ A(fe, { onClick: () => i.open(e), children: [
        /* @__PURE__ */ f(fr, { className: "size-4" }),
-@@ -73498,6 +73929,7 @@ function WQ({
+@@ -73498,6 +73938,7 @@ function WQ({
    input: e
  }) {
    const t = $P(e.serverUrl, e.selectedAccountId), n = qP(e.serverUrl, e.selectedAccountId), r = FDe(e.serverUrl, e.selectedAccountId), i = Or(), s = Qi(), o = _y(e.serverUrl, s.data), a = Ot(iBe), l = Ot(oBe, { isAlert: !0 }), [c, d] = ee({}), [u, h] = ee({}), [m, p] = ee(!1), [g, y] = ee(null), v = ge(null);
@@ -1198,7 +1211,7 @@ index 46d2a63..e314b3b 100644
    xe(() => {
      const I = {};
      for (const k of t.data || [])
-@@ -73563,7 +73995,9 @@ function WQ({
+@@ -73563,7 +74004,9 @@ function WQ({
        /* @__PURE__ */ f(wn, { children: "To give an agent access to write content, invite these accounts as collaborators on your spaces or documents." })
      ] }),
      /* @__PURE__ */ A("div", { className: "grid gap-3", children: [
@@ -1209,7 +1222,7 @@ index 46d2a63..e314b3b 100644
          aBe,
          {
            identity: I,
-@@ -73582,7 +74016,7 @@ function WQ({
+@@ -73582,7 +74025,7 @@ function WQ({
          },
          I.id
        )),
@@ -1218,7 +1231,7 @@ index 46d2a63..e314b3b 100644
      ] }),
      /* @__PURE__ */ A("div", { className: "flex justify-end gap-2", children: [
        /* @__PURE__ */ A(fe, { variant: "outline", onClick: () => p(!0), children: [
-@@ -74541,6 +74975,41 @@ function yBe(e) {
+@@ -74541,6 +74984,41 @@ function yBe(e) {
    if (e?.length)
      return e.some((t) => t.status === "error") ? "error" : e.some((t) => t.status === "streaming") ? "streaming" : "idle";
  }
@@ -1260,7 +1273,7 @@ index 46d2a63..e314b3b 100644
  function vBe({
    serverUrl: e,
    accountUid: t,
-@@ -74548,15 +75017,23 @@ function vBe({
+@@ -74548,15 +75026,23 @@ function vBe({
    childSessionCount: r,
    compact: i,
    selectedSessionId: s,
@@ -1286,7 +1299,7 @@ index 46d2a63..e314b3b 100644
          className: `text-muted-foreground hover:text-foreground flex items-center gap-1.5 self-start rounded px-1 py-0.5 max-sm:min-h-10 ${u}`,
          onClick: (h) => {
            h.stopPropagation(), l((m) => !m);
-@@ -74665,20 +75142,110 @@ function Jr(e) {
+@@ -74665,20 +75151,110 @@ function Jr(e) {
  function wBe(e) {
    return e === "failed" || e === "canceled" ? "error" : Tr(e) ? "idle" : "streaming";
  }
@@ -1402,7 +1415,7 @@ index 46d2a63..e314b3b 100644
        const o = i.parentRunId;
        if (!o) return !1;
        if (o === t) return !0;
-@@ -74769,6 +75336,20 @@ function SBe(e) {
+@@ -74769,6 +75345,20 @@ function SBe(e) {
    const t = /workflow\.js:(\d+)/.exec(e);
    return t ? Number(t[1]) : void 0;
  }
@@ -1423,7 +1436,7 @@ index 46d2a63..e314b3b 100644
  function c_({
    run: e,
    error: t,
-@@ -74776,18 +75357,54 @@ function c_({
+@@ -74776,18 +75366,54 @@ function c_({
    renderToolPart: r,
    onOpen: i
  }) {
@@ -1480,7 +1493,7 @@ index 46d2a63..e314b3b 100644
          className: "text-destructive hover:bg-destructive/10 min-w-0 flex-1 cursor-pointer truncate rounded px-0.5 text-left text-[10px] underline decoration-dotted underline-offset-2",
          onClick: (l) => l.stopPropagation(),
          onKeyDown: (l) => {
-@@ -74800,9 +75417,13 @@ function c_({
+@@ -74800,9 +75426,13 @@ function c_({
        _d,
        {
          align: "end",
@@ -1494,18 +1507,53 @@ index 46d2a63..e314b3b 100644
            /* @__PURE__ */ A("div", { className: "flex min-w-0 items-center justify-between gap-2", children: [
              /* @__PURE__ */ f("span", { className: "min-w-0 truncate text-xs font-medium", children: Jr(e) }),
              /* @__PURE__ */ f("span", { className: "text-destructive bg-destructive/10 flex-none rounded-full px-1.5 py-0.5 font-mono text-[10px]", children: t.code })
-@@ -74859,7 +75480,31 @@ function lK({ run: e, onCancel: t, pending: n }) {
+@@ -74859,7 +75489,66 @@ function lK({ run: e, onCancel: t, pending: n }) {
      }
    );
  }
++// Legacy session checklists can reuse the same step IDs. A recorded plan
++// call names an immutable transcript row; other links guard the live plan's
++// identity while allowing its status to advance.
++const SeedLegacyPlan = cn(null);
++function seedPlanKey(plan, withStatus) {
++  if (!plan || !seedValidPlan(plan)) return undefined;
++  const rows = plan.steps.map(step => withStatus ? [step.id, step.label, step.status] : [step.id, step.label]);
++  return seedPlanHex(seedPlanSha256(new TextEncoder().encode(JSON.stringify([plan.title || "", rows]))));
++}
++function seedPlanFromCall(row) {
++  const event = row?.event;
++  if (event?.type !== "tool_call" || !["plan", "update_plan"].includes(event.name)) return undefined;
++  // Match the service's plan normalization, including legacy bare-string steps.
++  const input = event.input;
++  if (!Array.isArray(input?.steps) || !input.steps.length) return undefined;
++  const entries = input.steps.map(step => typeof step === "string" ? {label:step} : step)
++    .filter(step => step && typeof step === "object").slice(0, 100);
++  return {title:typeof input.title === "string" ? input.title.slice(0, 200) : undefined,
++    steps:entries.map((step, index) => ({id:typeof step.id === "string" && step.id ? step.id : "step-" + (index + 1),
++      label:typeof step.label === "string" ? step.label.slice(0, 200) : "Step " + (index + 1),
++      status:["pending","running","done","failed","skipped"].includes(step.status) ? step.status : "pending"}))};
++}
++function seedLegacyPlanRef(plan, events, sessionId) {
++  if (!plan?.steps?.length || plan.ownerRunId) return undefined;
++  const snapshot = seedPlanKey(plan, true);
++  if (!snapshot) return undefined;
++  for (let index = (events?.length || 0) - 1; index >= 0; index--) {
++    const row = events[index];
++    if (row?.sessionId === sessionId && Number.isSafeInteger(row.seq) && row.seq > 0 && seedPlanKey(seedPlanFromCall(row), true) === snapshot)
++      return snapshot + "." + row.seq;
++  }
++  return seedPlanKey(plan, false);
++}
 +// A plan row belongs to its recorded run or to the current session checklist.
 +function SeedPlanStepLink({step, run, plan, serverUrl, children, compact}) {
 +  const route = Xye(), host = T8e(), navigate = nn();
++  const legacy = pe.useContext(SeedLegacyPlan);
 +  if (!seedThinkingIds([step.id]).length || !host.routeUrl || !serverUrl) return children;
 +  const runId = run?.plan ? run.id : plan?.ownerRunId;
 +  let next;
 +  if (route.key === "agent-session" && (!run || run.sessionId === route.sessionId)) {
 +    next = {...route, panel:"plan", stepId:step.id, planRunId:runId,
++      planRef:runId ? undefined : legacy && legacy.plan === plan ? legacy.ref : seedPlanKey(plan, false),
 +      inlineRunTool:undefined, inlineRunError:undefined, workflowError:undefined};
 +  } else if (runId) {
 +    next = route.key === "agent-run" && route.runId === runId
@@ -1526,7 +1574,7 @@ index 46d2a63..e314b3b 100644
    step: e,
    child: t,
    compact: n,
-@@ -74901,7 +75546,8 @@ function cK({
+@@ -74901,7 +75590,8 @@ function cK({
          onClick: c,
          children: y
        }
@@ -1536,7 +1584,7 @@ index 46d2a63..e314b3b 100644
      t && g && u ? /* @__PURE__ */ f(lK, { run: t, onCancel: u, pending: h }) : null
    ] });
  }
-@@ -74957,7 +75603,9 @@ function u_({
+@@ -74957,7 +75647,9 @@ function u_({
    onOpenSession: a,
    onCancelRun: l,
    cancelPending: c,
@@ -1547,7 +1595,7 @@ index 46d2a63..e314b3b 100644
  }) {
    const u = Tr(t.status), h = u ? "run-finished" : "live", m = qRe(), p = (T) => m({ runId: T.id, sessionId: T.sessionId, agentId: T.agentId, serverUrl: e }), g = (T) => T.sessionId && a ? () => a(T.sessionId, T.agentId) : void 0, { childrenByStep: y, unattachedChildren: v } = Ce(() => {
      const T = /* @__PURE__ */ new Map();
-@@ -74993,8 +75641,25 @@ function u_({
+@@ -74993,8 +75685,25 @@ function u_({
        onCancel: l ? () => l(T.id) : void 0,
        cancelPending: c
      }
@@ -1575,7 +1623,7 @@ index 46d2a63..e314b3b 100644
      r?.steps.length || v.length ? /* @__PURE__ */ A("div", { className: "flex min-w-0 flex-col gap-0.5", children: [
        (r?.steps ?? []).flatMap((T) => {
          const O = y.get(T.id) ?? [], M = O.length > 1, U = M ? void 0 : O[0], F = M ? O : [];
-@@ -75003,6 +75668,7 @@ function u_({
+@@ -75003,6 +75712,7 @@ function u_({
              cK,
              {
                step: T,
@@ -1583,7 +1631,7 @@ index 46d2a63..e314b3b 100644
                child: U,
                compact: o,
                settle: h,
-@@ -75023,12 +75689,14 @@ function u_({
+@@ -75023,12 +75733,14 @@ function u_({
        }),
        v.map((T) => /* @__PURE__ */ f(pe.Fragment, { children: k(T) }, T.id))
      ] }) : null,
@@ -1599,7 +1647,7 @@ index 46d2a63..e314b3b 100644
            className: "text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-[11px]",
            onClick: () => E(!C),
            children: [
-@@ -75038,7 +75706,7 @@ function u_({
+@@ -75038,7 +75750,7 @@ function u_({
            ]
          }
        ),
@@ -1608,7 +1656,7 @@ index 46d2a63..e314b3b 100644
      ] }) : null
    ] });
  }
-@@ -75114,9 +75782,16 @@ const uK = pe.memo(function({
+@@ -75114,9 +75826,16 @@ const uK = pe.memo(function({
    accountUid: s,
    agentId: o
  }) {
@@ -1628,7 +1676,7 @@ index 46d2a63..e314b3b 100644
    );
    return /* @__PURE__ */ f(CP.Provider, { value: p, children: /* @__PURE__ */ A("div", { className: "group/message my-1.5", "data-message-kind": c ? "system" : d ? "user" : "assistant", children: [
      c ? /* @__PURE__ */ f(
-@@ -75146,6 +75821,7 @@ const uK = pe.memo(function({
+@@ -75146,6 +75865,7 @@ const uK = pe.memo(function({
          rawMarkdownButton: u ? /* @__PURE__ */ f(_I, { onClick: () => l(!0) }) : null
        }
      ),
@@ -1636,7 +1684,7 @@ index 46d2a63..e314b3b 100644
      t.errorMessage ? /* @__PURE__ */ f(m_, { message: t.errorMessage, className: "mt-1" }) : null,
      u ? /* @__PURE__ */ f(ya, { open: a, onOpenChange: l, children: /* @__PURE__ */ A(va, { className: "w-full max-w-2xl", children: [
        /* @__PURE__ */ A(Ad, { children: [
-@@ -75309,8 +75985,18 @@ function _Be({
+@@ -75309,8 +76029,18 @@ function _Be({
    agentId: s,
    sessionId: o
  }) {
@@ -1657,7 +1705,7 @@ index 46d2a63..e314b3b 100644
      y.length ? /* @__PURE__ */ f("div", { children: y.map((x, w) => {
        const I = a ? oDe(x, e[e.indexOf(x) - 1]) : void 0;
        return /* @__PURE__ */ A(fT, { children: [
-@@ -75334,6 +76020,7 @@ function _Be({
+@@ -75334,6 +76064,7 @@ function _Be({
          type: "button",
          "aria-expanded": a,
          title: a ? "Hide tool calls" : "Show all tool calls",
@@ -1665,7 +1713,7 @@ index 46d2a63..e314b3b 100644
          onClick: () => l((x) => !x),
          className: "text-muted-foreground hover:text-foreground hover:bg-muted/60 my-2 flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs select-none",
          children: [
-@@ -75366,7 +76053,7 @@ function OBe({ durationMs: e, first: t }) {
+@@ -75366,7 +76097,7 @@ function OBe({ durationMs: e, first: t }) {
    );
  }
  function RBe({ item: e }) {
@@ -1674,7 +1722,7 @@ index 46d2a63..e314b3b 100644
    return /* @__PURE__ */ A(
      "div",
      {
-@@ -75408,7 +76095,7 @@ function RBe({ item: e }) {
+@@ -75408,7 +76139,7 @@ function RBe({ item: e }) {
    );
  }
  function DBe({ item: e, serverUrl: t }) {
@@ -1683,7 +1731,7 @@ index 46d2a63..e314b3b 100644
    return /* @__PURE__ */ A(ze, { children: [
      /* @__PURE__ */ f(
        GRe,
-@@ -75424,9 +76111,10 @@ function DBe({ item: e, serverUrl: t }) {
+@@ -75424,9 +76155,10 @@ function DBe({ item: e, serverUrl: t }) {
  function MBe({
    item: e,
    open: t,
@@ -1696,7 +1744,7 @@ index 46d2a63..e314b3b 100644
    return /* @__PURE__ */ f(ya, { open: t, onOpenChange: n, children: /* @__PURE__ */ A(va, { className: "max-h-[85vh] w-[min(44rem,calc(100vw-2rem))]", children: [
      /* @__PURE__ */ A(Ad, { children: [
        /* @__PURE__ */ A(Ut, { children: [
-@@ -75451,11 +76139,13 @@ function MBe({
+@@ -75451,11 +76183,13 @@ function MBe({
        ] }) : null,
        /* @__PURE__ */ A("div", { className: "space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Call" }),
@@ -1712,7 +1760,7 @@ index 46d2a63..e314b3b 100644
        ] })
      ] })
    ] }) });
-@@ -75481,7 +76171,17 @@ function m_({
+@@ -75481,7 +76215,17 @@ function m_({
    );
  }
  function BBe(e, t) {
@@ -1731,7 +1779,7 @@ index 46d2a63..e314b3b 100644
    return Ce(() => !t.blocks?.length || Object.keys(i).length === 0 ? t.blocks : dK(t.blocks, i), [t.blocks, i]);
  }
  function dK(e, t) {
-@@ -75497,7 +76197,37 @@ function dK(e, t) {
+@@ -75497,7 +76241,37 @@ function dK(e, t) {
    });
  }
  function LBe({ lines: e }) {
@@ -1770,7 +1818,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ f(Pd, { asChild: !0, children: /* @__PURE__ */ A(
        "button",
        {
-@@ -75510,7 +76240,7 @@ function LBe({ lines: e }) {
+@@ -75510,7 +76284,7 @@ function LBe({ lines: e }) {
          ]
        }
      ) }),
@@ -1779,7 +1827,7 @@ index 46d2a63..e314b3b 100644
        /* @__PURE__ */ f("div", { className: "text-muted-foreground mb-2 text-xs font-medium", children: "Context shared with the agent" }),
        /* @__PURE__ */ f("pre", { className: "bg-muted max-h-64 overflow-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap", children: e.join(`
  `) })
-@@ -75688,17 +76418,471 @@ function qBe({ args: e }) {
+@@ -75688,17 +76462,478 @@ function qBe({ args: e }) {
      ] }, s.label)) })
    ] });
  }
@@ -2102,14 +2150,20 @@ index 46d2a63..e314b3b 100644
 +  const session = sessionRead?.data?.session;
 +  const requested = route.planRunId;
 +  const nested = Dy(serverUrl, accountUid, requested);
-+  const read = runRead || (requested ? nested : sessionRead);
++  const ref = route.planRef;
++  const [signature, entry] = (ref || "").split(".");
++  const journal = vMe(serverUrl, accountUid, session?.id, Number(entry), !!session && !!entry && !requested);
++  const read = runRead || (requested ? nested : entry ? journal : sessionRead);
 +  const run = runRead?.data || (requested ? nested.data : undefined);
-+  const plan = run?.plan || (session?.plan?.ownerRunId === requested ? session?.plan : undefined);
++  const live = run?.plan || (session?.plan?.ownerRunId === requested ? session?.plan : undefined);
++  const plan = entry ? seedPlanFromCall(journal.data) : live;
 +  const owner = route.key === "agent-run" ? route.runId : route.sessionId;
-+  const path = JSON.stringify([route.key, requested || "", route.stepId]);
++  const path = JSON.stringify([route.key, requested || "", route.stepId, ref || ""]);
 +  let status = 0, message;
 +  if (requested && run && (!session?.account || run.account !== session.account || run.sessionId !== session.id)) {
 +    status = 404; message = "This run does not belong to the selected session.";
++  } else if (ref && read.data && seedPlanKey(plan, !!entry) !== signature) {
++    status = 404; message = entry ? "The recorded update does not match this checklist." : "The original checklist is no longer available in this session.";
 +  } else if (run?.plan?.ownerRunId && run.plan.ownerRunId !== run.id) {
 +    status = 502; message = "The recorded plan names a different owner.";
 +  }
@@ -2125,12 +2179,13 @@ index 46d2a63..e314b3b 100644
 +  xe(() => {
 +    host.onReadOutcome?.({kind:"plan-step", owner, path, serverUrl, accountUid, pending, error, name:label});
 +  }, [host, owner, path, serverUrl, accountUid, pending, error, label]);
-+  const close = () => navigate({...route, panel:undefined, stepId:undefined, planRunId:undefined});
++  const close = () => navigate({...route, panel:undefined, stepId:undefined, planRunId:undefined, planRef:undefined});
 +  return f(ya, {open:true, onOpenChange:open => { if (!open) close(); }, children:A(va, {children:[
 +    A(Ad, {children:[f(Ut, {children:label || "Plan step"}), f(wn, {children:!error && plan?.title || "Plan step details"})]}),
 +    error ? f(z$e, {error, failed:"Could not load the plan step", onRetry:() => read.refetch(), retryPending:read.isFetching})
 +    : pending ? f(W, {role:"status", children:"Loading plan step…"})
-+    : f(W, {children:`Step ${plan.steps.indexOf(step) + 1} of ${plan.steps.length} · ${step.status}`})
++    : A(ze, {children:[f(W, {children:`Step ${plan.steps.indexOf(step) + 1} of ${plan.steps.length} · ${step.status}`}),
++      entry ? f(W, {size:"xs", children:"Recorded plan update"}) : null]})
 +  ]})});
 +}
 +function SeedSessionRunHistory({serverUrl, accountUid, session}) {
@@ -2254,7 +2309,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ A("div", { className: "grid min-h-0 gap-3", children: [
        /* @__PURE__ */ f(
          f_,
-@@ -75715,12 +76899,12 @@ function hK({
+@@ -75715,12 +76950,12 @@ function hK({
        /* @__PURE__ */ A("div", { className: "min-h-0 space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Input" }),
          /* @__PURE__ */ f("pre", { className: "bg-muted max-h-48 overflow-auto rounded-xl p-3 text-[11px] whitespace-pre-wrap", children: ca(a) }),
@@ -2269,7 +2324,7 @@ index 46d2a63..e314b3b 100644
        ] })
      ] })
    ] }) });
-@@ -76339,11 +77523,28 @@ function f3e({
+@@ -76339,11 +77574,28 @@ function f3e({
    runId: n,
    seed: r
  }) {
@@ -2301,7 +2356,7 @@ index 46d2a63..e314b3b 100644
        u_,
        {
          serverUrl: e,
-@@ -76356,7 +77557,7 @@ function f3e({
+@@ -76356,7 +77608,7 @@ function f3e({
          onOpenSession: (h) => i({ sessionId: h, serverUrl: e }),
          renderToolPart: (h) => /* @__PURE__ */ f(Lg, { item: h, serverUrl: e, accountUid: t, agentId: d.agentId })
        }
@@ -2310,7 +2365,7 @@ index 46d2a63..e314b3b 100644
    ] }) : s.isLoading ? /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[11px]", children: "Loading the child run…" }) : null;
  }
  function kK(e) {
-@@ -76389,7 +77590,7 @@ function Lg({
+@@ -76389,7 +77641,7 @@ function Lg({
    agentId: i,
    sessionId: s
  }) {
@@ -2319,7 +2374,7 @@ index 46d2a63..e314b3b 100644
      n,
      r,
      s,
-@@ -76399,10 +77600,20 @@ function Lg({
+@@ -76399,10 +77651,20 @@ function Lg({
      () => ({ serverUrl: n, accountUid: r, agentId: i, sessionId: s }),
      [n, r, i, s]
    ), z = w && t?.phase === "tool" && (t.toolCallId ? t.toolCallId === e.id : t.toolName === e.name) ? t : void 0, Y = z?.outputTail ? o3e(z.outputTail) : "";
@@ -2341,7 +2396,7 @@ index 46d2a63..e314b3b 100644
          className: Oe(
            "group/toolrow toolrow my-1.5 mr-6 rounded-lg border px-2 py-1.5 text-xs",
            // Consecutive tool rows batch into one block: zero gap at the seam, corners squared,
-@@ -76423,6 +77634,7 @@ function Lg({
+@@ -76423,6 +77685,7 @@ function Lg({
                    {
                      type: "button",
                      title: o ? "Hide tool details" : "Show tool details",
@@ -2349,7 +2404,7 @@ index 46d2a63..e314b3b 100644
                      "aria-expanded": o,
                      onClick: (J) => {
                        J.stopPropagation(), a((Q) => !Q);
-@@ -76486,7 +77698,7 @@ function Lg({
+@@ -76486,7 +77749,7 @@ function Lg({
              }
            ),
            !o && Y ? /* @__PURE__ */ f("pre", { className: "bg-background/60 text-foreground/80 mt-1.5 overflow-hidden rounded-md border p-2 font-mono text-[10px] leading-4 break-all whitespace-pre-wrap", children: Y }) : null,
@@ -2358,7 +2413,7 @@ index 46d2a63..e314b3b 100644
              e.isError && e.result ? /* @__PURE__ */ f("pre", { className: "border-destructive/30 bg-destructive/5 text-destructive max-h-48 overflow-auto rounded-md border p-2 text-[11px] whitespace-pre-wrap", children: e.result }) : null,
              kv(e.name) ? /* @__PURE__ */ f(c3e, { item: e, serverUrl: n, accountUid: r }) : y ? /* @__PURE__ */ f(l3e, { item: e, liveTail: z?.outputTail }) : e.name === "read" && T ? /* @__PURE__ */ f(ZBe, { item: e }) : F?.kind === "write-command" ? /* @__PURE__ */ f(n3e, { item: e }) : e.name === "write" && T ? /* @__PURE__ */ f(e3e, { item: e }) : /* @__PURE__ */ A(ze, { children: [
                E.map((J) => /* @__PURE__ */ A("div", { className: "space-y-1", children: [
-@@ -76503,7 +77715,7 @@ function Lg({
+@@ -76503,7 +77766,7 @@ function Lg({
        }
      ),
      /* @__PURE__ */ f(hK, { item: e, open: l, onOpenChange: c })
@@ -2367,7 +2422,7 @@ index 46d2a63..e314b3b 100644
  }
  function AK({
    item: e,
-@@ -76549,6 +77761,7 @@ function SK() {
+@@ -76549,6 +77812,7 @@ function SK() {
        g && (g.scrollTop = g.scrollHeight);
      });
    }, [u]);
@@ -2375,7 +2430,7 @@ index 46d2a63..e314b3b 100644
    return xe(() => {
      const g = e.current;
      if (!g || !t) return;
-@@ -76556,7 +77769,7 @@ function SK() {
+@@ -76556,7 +77820,7 @@ function SK() {
        a.current && (g.scrollTop = g.scrollHeight);
      });
      return y.observe(t), () => y.disconnect();
@@ -2384,7 +2439,21 @@ index 46d2a63..e314b3b 100644
  }
  const yw = " | ";
  function m3e(e) {
-@@ -77815,7 +79028,7 @@ function FK({
+@@ -77805,7 +79069,12 @@ const BK = {
+ function LK(e) {
+   return e === "failed" ? "border-destructive/30 bg-destructive/10 text-destructive" : e === "succeeded" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : e === "canceled" ? "border-border bg-muted text-muted-foreground" : "border-primary/30 bg-primary/10 text-primary";
+ }
+-function FK({
++function FK(props) {
++  const plan = props.sessionPlan;
++  const legacy = Ce(() => ({plan, ref:seedLegacyPlanRef(plan, props.sessionEvents, props.sessionId)}), [plan, props.sessionEvents, props.sessionId]);
++  return f(SeedLegacyPlan.Provider, {value:legacy, children:f(SeedPinnedRunCard, props)});
++}
++function SeedPinnedRunCard({
+   serverUrl: e,
+   accountUid: t,
+   sessionId: n,
+@@ -77815,7 +79084,7 @@ function FK({
    onOpenSession: o,
    readOnly: a = !1
  }) {
@@ -2393,7 +2462,7 @@ index 46d2a63..e314b3b 100644
      e,
      t,
      u ? d.rootRunId : void 0,
-@@ -77837,21 +79050,29 @@ function FK({
+@@ -77837,21 +79106,29 @@ function FK({
          onOpenSession: o,
          onCancelRun: (x) => c.mutate(x),
          cancelPending: c.isPending,
@@ -2426,7 +2495,7 @@ index 46d2a63..e314b3b 100644
    return d ? (
      // Same shell as the pinned card: this IS that card, frozen where the run finished.
      /* @__PURE__ */ f("div", { className: "border-border bg-card mr-6 flex flex-col gap-2 rounded-lg border p-2.5", children: /* @__PURE__ */ f(
-@@ -77866,7 +79087,8 @@ function $K({
+@@ -77866,7 +79143,8 @@ function $K({
          onOpenSession: i,
          onCancelRun: (h) => o.mutate(h),
          cancelPending: o.isPending,
@@ -2436,7 +2505,7 @@ index 46d2a63..e314b3b 100644
        }
      ) })
    ) : s.isLoading ? /* @__PURE__ */ f("div", { className: "flex py-1", children: /* @__PURE__ */ f(b_, {}) }) : null;
-@@ -77876,15 +79098,31 @@ function UK({
+@@ -77876,15 +79154,31 @@ function UK({
    accountUid: t,
    run: n,
    childRuns: r,
@@ -2470,7 +2539,7 @@ index 46d2a63..e314b3b 100644
    const [h, m] = ee(!1), p = Tr(n.status), g = n.status === "waiting", y = i.progress[n.id], v = (n.usage?.total ?? 0) + (n.usage?.children?.total ?? 0), x = !!s?.steps.length && s.steps.every((T) => T.status === "done" || T.status === "failed" || T.status === "skipped"), w = u && (n.status === "succeeded" || x && n.status !== "failed" && n.status !== "canceled" && !g), I = !p && !w && !d, k = r.filter((T) => T.status === "failed" || T.status === "canceled").length, S = Ce(() => {
      const T = n.error?.callSeq;
      if (typeof T == "number")
-@@ -77908,11 +79146,16 @@ function UK({
+@@ -77908,11 +79202,16 @@ function UK({
        onOpenSession: a,
        onCancelRun: d ? void 0 : l,
        cancelPending: c,
@@ -2489,7 +2558,7 @@ index 46d2a63..e314b3b 100644
        I ? /* @__PURE__ */ f(ji, { className: "text-muted-foreground size-3.5 flex-none animate-spin" }) : null,
        /* @__PURE__ */ f("span", { className: "min-w-0 flex-1 truncate text-xs font-medium", title: E, children: E }),
        /* @__PURE__ */ A("span", { className: "flex flex-none items-center gap-1.5", children: [
-@@ -77970,7 +79213,7 @@ function UK({
+@@ -77970,7 +79269,7 @@ function UK({
          }
        ) }) : null
      ] }) : null,
@@ -2498,7 +2567,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ A("div", { className: "border-border flex items-center gap-2 border-t pt-1", children: [
        /* @__PURE__ */ f(
          "span",
-@@ -77987,7 +79230,7 @@ function UK({
+@@ -77987,7 +79286,7 @@ function UK({
          " tokens"
        ] }) : null
      ] })
@@ -2507,7 +2576,7 @@ index 46d2a63..e314b3b 100644
  }
  function N3e(e) {
    const t = e.entry, n = `${e.runId}:${e.seq}`;
-@@ -78014,11 +79257,52 @@ function N3e(e) {
+@@ -78014,11 +79313,52 @@ function N3e(e) {
      entry: e
    } : null;
  }
@@ -2565,7 +2634,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ A(
        "button",
        {
-@@ -78033,19 +79317,31 @@ function P3e({ journal: e }) {
+@@ -78033,19 +79373,31 @@ function P3e({ journal: e }) {
          ]
        }
      ),
@@ -2599,7 +2668,7 @@ index 46d2a63..e314b3b 100644
    return /* @__PURE__ */ A("div", { children: [
      /* @__PURE__ */ f(
        "button",
-@@ -78053,6 +79349,7 @@ function _3e({ line: e }) {
+@@ -78053,6 +79405,7 @@ function _3e({ line: e }) {
          type: "button",
          "aria-expanded": t,
          title: t ? "Hide full entry" : "Show full entry",
@@ -2607,7 +2676,7 @@ index 46d2a63..e314b3b 100644
          className: `hover:bg-muted block w-full truncate rounded px-0.5 text-left ${r}`,
          onClick: () => n((i) => !i),
          children: e.text
-@@ -78061,34 +79358,48 @@ function _3e({ line: e }) {
+@@ -78061,34 +79414,48 @@ function _3e({ line: e }) {
      t ? /* @__PURE__ */ f("pre", { className: "bg-background/80 my-0.5 max-h-40 overflow-auto rounded border p-1.5 whitespace-pre-wrap", children: JSON.stringify(e.entry.entry, null, 2) }) : null
    ] });
  }
@@ -2684,7 +2753,7 @@ index 46d2a63..e314b3b 100644
  }
  function qK({ children: e, compact: t }) {
    const n = ge(null), r = ge(null), [i, s] = ee({ top: !1, bottom: !1 }), o = it(() => {
-@@ -78143,8 +79454,8 @@ function D3e({ run: e, serverUrl: t }) {
+@@ -78143,8 +79510,8 @@ function D3e({ run: e, serverUrl: t }) {
      ) : null
    ] });
  }
@@ -2695,7 +2764,7 @@ index 46d2a63..e314b3b 100644
  }
  function JK(e) {
    const t = Aa(e.serverUrl, e.accountUid, e.agentId);
-@@ -78400,8 +79711,11 @@ function jK({
+@@ -78400,8 +79767,11 @@ function jK({
    onOpenTrigger: s,
    agentName: o,
    activity: a,
@@ -2708,7 +2777,7 @@ index 46d2a63..e314b3b 100644
    const c = e.title || "Untitled session", d = ga(new Date(e.updatedAt)), u = a ? /* @__PURE__ */ f(pw, { tone: a.tone, label: a.label, className: l ? "size-2" : void 0 }) : /* @__PURE__ */ f(gw, { status: e.status, className: l ? "size-2" : void 0 }), h = e.startedByTrigger ? /* @__PURE__ */ A(
      "button",
      {
-@@ -78415,13 +79729,14 @@ function jK({
+@@ -78415,13 +79785,14 @@ function jK({
          e.startedByTrigger.triggerName
        ]
      }
@@ -2725,7 +2794,7 @@ index 46d2a63..e314b3b 100644
        onOpenSession: i
      }
    ) }) : null;
-@@ -78507,13 +79822,18 @@ function x_({
+@@ -78507,13 +79878,18 @@ function x_({
    compact: l = !1,
    showAgentName: c = !0,
    readState: d,
@@ -2746,7 +2815,7 @@ index 46d2a63..e314b3b 100644
      y ? /* @__PURE__ */ f(W, { size: l ? "sm" : void 0, color: "muted", className: l ? "px-2 py-1" : void 0, children: "Loading sessions…" }) : null,
      o.map((v) => /* @__PURE__ */ f(
        On,
-@@ -78535,6 +79855,7 @@ function x_({
+@@ -78535,6 +79911,7 @@ function x_({
          serverUrl: v,
          accountUid: t,
          compact: l,
@@ -2754,7 +2823,7 @@ index 46d2a63..e314b3b 100644
          agentName: c ? w?.definition.name || x.agentId : void 0,
          activity: d ? LMe(x, v, d, w?.activity) : void 0,
          onOpen: (I) => g({ serverUrl: v, agentId: x.agentId, sessionId: x.id }, I),
-@@ -78549,6 +79870,7 @@ function x_({
+@@ -78549,6 +79926,7 @@ function x_({
        },
        `${v}:${x.id}`
      )) }),
@@ -2762,7 +2831,15 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ f("div", { ref: p, "aria-hidden": "true", className: "h-px" }),
      i && e.length ? /* @__PURE__ */ f(W, { size: "sm", color: "muted", className: "text-center", children: "Loading more…" }) : null
    ] });
-@@ -85436,6 +86758,14 @@ function z5e({
+@@ -79236,6 +80614,7 @@ function q3e({
+         accountUid: t,
+         sessionId: a,
+         sessionPlan: c.data?.session.plan,
++        sessionEvents: c.data?.events,
+         frozenRunIds: R,
+         readOnly: !k,
+         onOpenSession: (ae, Pe) => s ? s(ae) : l({ key: "agent-session", agentId: Pe, sessionId: ae, serverUrl: o })
+@@ -85436,6 +86815,14 @@ function z5e({
      G ? void 0 : k ?? void 0
    ), ye = m?.data?.totals, Ne = Ot(J5e), de = Ot(V5e), ce = ge(null), ae = ge(null), Pe = ge({ tree: l?.treeScrollTop ?? 0, file: l?.fileScrollTop ?? 0 }), He = ge(null), q = ge({ selectedPath: k, expandedDirs: c });
    q.current = { selectedPath: k, expandedDirs: c };
@@ -2777,7 +2854,7 @@ index 46d2a63..e314b3b 100644
    function N() {
      U5e(e, n, {
        selectedPath: q.current.selectedPath,
-@@ -86747,11 +88077,23 @@ function a$e({
+@@ -86747,11 +88134,23 @@ function a$e({
    triggerId: r,
    memoryPath: i
  }) {
@@ -2803,7 +2880,7 @@ index 46d2a63..e314b3b 100644
    const F = m.data?.agent.accessRole ?? "owner", B = tx(F), z = Ly(F), Y = F === "owner", [J, Q] = ee(""), [R, X] = ee(""), [re, L] = ee(""), [ie, ue] = ee(void 0), [le, G] = ee(void 0), [te, ye] = ee([]), Ne = FP(u, s, R, e), de = T.data?.find((Se) => Se.name === R)?.type, [ce, ae] = ee([]), [Pe, He] = ee(0), [q, N] = ee(!1), [_, H] = ee(!1), [V, se] = ee("idle"), [Z, De] = ee("idle"), rt = ge(0), ut = ge(0), oe = ge(null), be = ge(null), We = ge(null);
    xe(() => {
      n !== "sessions" || !u || _K(u, e, null);
-@@ -86947,11 +88289,14 @@ function a$e({
+@@ -86947,11 +88346,14 @@ function a$e({
              U.content,
              D.content,
              n === "sessions" ? /* @__PURE__ */ f("section", { className: "flex min-h-0 flex-1 flex-col", children: /* @__PURE__ */ A("div", { className: "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1", children: [
@@ -2819,7 +2896,7 @@ index 46d2a63..e314b3b 100644
                    serverUrl: u,
                    accountUid: s,
                    onOpen: (at) => l({ key: "agent-session", agentId: e, sessionId: Se.id, serverUrl: u }, at),
-@@ -86969,14 +88314,14 @@ function a$e({
+@@ -86969,14 +88371,14 @@ function a$e({
                  },
                  Se.id
                )),
@@ -2836,7 +2913,7 @@ index 46d2a63..e314b3b 100644
                    },
                    children: p.isFetchingNextPage ? "Loading…" : "Load more"
                  }
-@@ -88824,7 +90169,7 @@ function O$e() {
+@@ -88824,7 +90226,7 @@ function O$e() {
  }
  function R$e({ selectedAccountId: e }) {
    V0();
@@ -2845,7 +2922,7 @@ index 46d2a63..e314b3b 100644
      () => r.flatMap(
        (O, M) => (s[M]?.data || []).map((U) => ({ ...U, serverUrl: O }))
      ),
-@@ -88839,7 +90184,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88839,7 +90241,7 @@ function R$e({ selectedAccountId: e }) {
        (O) => !m.some((M) => M.serverUrl === O.serverUrl && M.id === O.agent.id)
      ),
      [m, g.agents]
@@ -2854,7 +2931,7 @@ index 46d2a63..e314b3b 100644
      const O = new Set(v.entries.map((U) => `${U.serverUrl}:${U.session.id}`)), M = g.sessions.filter((U) => !O.has(`${U.serverUrl}:${U.session.id}`));
      return M.length ? [...v.entries, ...M].sort((U, F) => F.session.updatedAt - U.session.updatedAt) : v.entries;
    }, [v.entries, g.sessions]), w = v.isLoading || g.isLoading && !x.length, I = Ce(
-@@ -88904,11 +90249,11 @@ function R$e({ selectedAccountId: e }) {
+@@ -88904,11 +90306,11 @@ function R$e({ selectedAccountId: e }) {
                            /* @__PURE__ */ f(u2, {}),
                            "Open Server"
                          ] }),
@@ -2868,7 +2945,7 @@ index 46d2a63..e314b3b 100644
                            /* @__PURE__ */ f(p2, {}),
                            "Providers"
                          ] })
-@@ -88944,8 +90289,6 @@ function R$e({ selectedAccountId: e }) {
+@@ -88944,8 +90346,6 @@ function R$e({ selectedAccountId: e }) {
              ] })
            ] }),
            r.map((O) => /* @__PURE__ */ f(B$e, { serverUrl: O, selectedAccountId: e }, O)),
@@ -2877,7 +2954,7 @@ index 46d2a63..e314b3b 100644
            d.content,
            u.content,
            p.length ? /* @__PURE__ */ A("section", { className: "flex flex-col gap-3", children: [
-@@ -88963,6 +90306,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88963,6 +90363,7 @@ function R$e({ selectedAccountId: e }) {
                `${O.serverUrl}:${O.agentId}`
              )) })
            ] }) : null,
@@ -2885,7 +2962,7 @@ index 46d2a63..e314b3b 100644
            D ? (
              // Nothing to list and nobody to talk to yet: the page's one job is getting a first agent.
              /* @__PURE__ */ f(
-@@ -88997,6 +90341,9 @@ function R$e({ selectedAccountId: e }) {
+@@ -88997,6 +90398,9 @@ function R$e({ selectedAccountId: e }) {
                  hasNextPage: v.hasNextPage,
                  isFetchingNextPage: v.isFetchingNextPage,
                  fetchNextPage: v.fetchNextPage,
@@ -2895,7 +2972,7 @@ index 46d2a63..e314b3b 100644
                  problems: E,
                  emptyText: r.length ? "No sessions yet. Start one below." : "No sessions yet."
                }
-@@ -89087,7 +90434,10 @@ function $$e({
+@@ -89087,7 +90491,10 @@ function $$e({
    routeAgentId: n,
    selectedAccountId: r
  }) {
@@ -2907,7 +2984,7 @@ index 46d2a63..e314b3b 100644
      const k = u?.error?.callSeq;
      if (!(!u || typeof k != "number"))
        return l_(d.journal.filter((S) => S.runId === u.id)).find(
-@@ -89103,7 +90453,33 @@ function $$e({
+@@ -89103,7 +90510,33 @@ function $$e({
        return k ? `${r_(k)} tokens` : null;
      })()
    ].filter(Boolean).join(" · ") : "";
@@ -2942,7 +3019,7 @@ index 46d2a63..e314b3b 100644
      /* @__PURE__ */ f(
        v_,
        {
-@@ -89170,6 +90546,12 @@ function $$e({
+@@ -89170,6 +90603,12 @@ function $$e({
            renderToolPart: w
          }
        ) }) : null,
@@ -2955,7 +3032,7 @@ index 46d2a63..e314b3b 100644
        /* @__PURE__ */ f(d_, { run: u, serverUrl: o, accountUid: r }),
        /* @__PURE__ */ f("section", { className: "border-border bg-card flex flex-col gap-2 rounded-lg border p-3", children: /* @__PURE__ */ f(
          u_,
-@@ -89180,16 +90562,18 @@ function $$e({
+@@ -89180,16 +90619,18 @@ function $$e({
            plan: u.plan,
            journal: d.journal,
            liveState: d,
@@ -2977,7 +3054,7 @@ index 46d2a63..e314b3b 100644
  }
  function U$e({ error: e, onRetry: t, retryPending: n }) {
    const r = si(e, { failed: "Couldn’t load this run" });
-@@ -89222,9 +90606,10 @@ function J$e() {
+@@ -89222,9 +90663,10 @@ function J$e() {
  }
  function H$e({ routeServerUrl: e, selectedAccountId: t }) {
    V0();
@@ -2990,7 +3067,7 @@ index 46d2a63..e314b3b 100644
      serverUrl: g.serverUrl,
      notice: si(g.error, { failed: "Couldn’t load sessions" }),
      refetch: g.refetch,
-@@ -89264,7 +90649,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89264,7 +90706,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -2999,7 +3076,7 @@ index 46d2a63..e314b3b 100644
                children: [
                  /* @__PURE__ */ f(Bz, { className: "size-4" }),
                  "Accounts"
-@@ -89276,7 +90661,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89276,7 +90718,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -3008,7 +3085,7 @@ index 46d2a63..e314b3b 100644
                children: [
                  /* @__PURE__ */ f(p2, { className: "size-4" }),
                  "Providers"
-@@ -89285,8 +90670,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89285,8 +90727,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            )
          ] })
        ] }),
@@ -3018,7 +3095,7 @@ index 46d2a63..e314b3b 100644
        l.content,
        s.isError ? /* @__PURE__ */ f(
          z$e,
-@@ -89308,6 +90692,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89308,6 +90749,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            hasNextPage: d.hasNextPage,
            isFetchingNextPage: d.isFetchingNextPage,
            fetchNextPage: d.fetchNextPage,
@@ -3028,7 +3105,7 @@ index 46d2a63..e314b3b 100644
            problems: u,
            emptyText: s.data?.length ? "No sessions on this server yet. Start one below." : "No sessions on this server yet."
          }
-@@ -89330,9 +90717,13 @@ function j$e({
+@@ -89330,9 +90774,13 @@ function j$e({
    routeServerUrl: t,
    routeAgentId: n
  }) {
@@ -3045,7 +3122,7 @@ index 46d2a63..e314b3b 100644
    UQ(o, e, qQ(a.data?.events));
    const v = Zu(
      o,
-@@ -89345,37 +90736,57 @@ function j$e({
+@@ -89345,37 +90793,57 @@ function j$e({
      r,
      r ? `account/${r}` : void 0
    );
@@ -3112,7 +3189,7 @@ index 46d2a63..e314b3b 100644
      (Z) => i({ key: "agent-session", agentId: l, sessionId: Z, serverUrl: o }),
      [l, i, o]
    ), He = HV({
-@@ -89416,9 +90827,11 @@ function j$e({
+@@ -89416,9 +90884,11 @@ function j$e({
    }, [D, T, w]), xe(() => {
      E.resetToBottom();
    }, [e]), xe(() => {
@@ -3127,7 +3204,7 @@ index 46d2a63..e314b3b 100644
    function N() {
      if (!a.data) return;
      const Z = a.data.session;
-@@ -89531,13 +90944,19 @@ function j$e({
+@@ -89531,13 +91001,19 @@ function j$e({
              {
                align: "end",
                menuItems: [
@@ -3148,7 +3225,7 @@ index 46d2a63..e314b3b 100644
                      Z && (navigator.clipboard?.writeText(Z), we.success("Session URL copied"));
                    }
                  },
-@@ -89593,19 +91012,40 @@ function j$e({
+@@ -89593,19 +91069,40 @@ function j$e({
            "div",
            {
              ref: E.containerRef,
@@ -3191,7 +3268,7 @@ index 46d2a63..e314b3b 100644
                        serverUrl: o,
                        agentId: l,
                        accountUid: r,
-@@ -89620,7 +91060,7 @@ function j$e({
+@@ -89620,7 +91117,7 @@ function j$e({
                  Z.key
                )),
                x ? /* @__PURE__ */ f(K$e, { text: x }) : null,
@@ -3200,7 +3277,15 @@ index 46d2a63..e314b3b 100644
                  // Hidden while a thinking line or a pending tool row is showing its own live
                  // status, to avoid two spinners. A queued run, or one parked on children, has no
                  // live status anywhere else.
-@@ -89765,6 +91205,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89655,6 +91152,7 @@ function j$e({
+             accountUid: r,
+             sessionId: e,
+             sessionPlan: a.data.session.plan,
++            sessionEvents: a.data.events,
+             frozenRunIds: U,
+             readOnly: !B,
+             onOpenSession: (Z, De) => i({ key: "agent-session", agentId: De, sessionId: Z, serverUrl: o })
+@@ -89765,6 +91263,8 @@ const K$e = pe.memo(function({ text: t }) {
    return /* @__PURE__ */ f(h_, { parts: n, isStreaming: !0 });
  }), G$e = pe.memo(function({
    row: t,
@@ -3209,7 +3294,7 @@ index 46d2a63..e314b3b 100644
    serverUrl: n,
    agentId: r,
    accountUid: i,
-@@ -89779,6 +91221,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89779,6 +91279,7 @@ const K$e = pe.memo(function({ text: t }) {
      {
        context: t.context,
        instructions: t.instructions,
@@ -3217,7 +3302,7 @@ index 46d2a63..e314b3b 100644
        serverUrl: n,
        agentId: r
      }
-@@ -89798,6 +91241,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89798,6 +91299,7 @@ const K$e = pe.memo(function({ text: t }) {
        serverUrl: n,
        accountUid: i,
        runId: t.run.id,
@@ -3225,7 +3310,7 @@ index 46d2a63..e314b3b 100644
        plan: t.plan,
        onOpenSession: c
      }
-@@ -89805,6 +91249,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89805,6 +91307,8 @@ const K$e = pe.memo(function({ text: t }) {
      KV,
      {
        id: "continuation-handoff",
@@ -3271,7 +3356,7 @@ index ee1c082..e1d4967 100644
       * Base URL of the agents server, as the browser can reach it. A canonical base ends in
       * `/hm/api/agents` (a site serving agents on its own origin, or `https://agentic.seed.hyper.media/hm/api/agents`)
 diff --git a/routes.d.ts b/routes.d.ts
-index aa408f2..52c27bb 100644
+index aa408f2..431f6b9 100644
 --- a/routes.d.ts
 +++ b/routes.d.ts
 @@ -5,11 +5,20 @@ export type SeedAgentsRoute =
@@ -3295,7 +3380,7 @@ index aa408f2..52c27bb 100644
  }
  /** One agent, on one of its tabs. */
   | {
-@@ -20,18 +29,58 @@ export type SeedAgentsRoute =
+@@ -20,18 +29,59 @@ export type SeedAgentsRoute =
      triggerId?: string;
      /** Memory tab: the file to open. */
      memoryPath?: string;
@@ -3327,6 +3412,7 @@ index aa408f2..52c27bb 100644
 +    panel?: 'prompt' | 'message' | 'tool' | 'context' | 'handoff' | 'attachment' | 'runs' | 'plan';
 +    stepId?: string;
 +    planRunId?: string;
++    planRef?: string;
 +    runPage?: number;
 +    attachmentId?: string;
 +    toolId?: string;

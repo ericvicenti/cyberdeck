@@ -21,6 +21,10 @@ const currentStep = "review /?&";
 const sessionChecklist = {title:"Editorial checklist", steps:[
   {id:"outline", label:"Outline", status:"done"}, {id:currentStep, label:"Check the draft", status:"running"}
 ]};
+let archiveReplaced = false, archiveMismatch = false;
+const replacementPlan = {title:"Replacement checklist", steps:[{id:currentStep,label:"Different work",status:"done"}]};
+const archiveEvent = (sessionId: string, wrong = false) => ({id:"plan-call", sessionId, seq:7, createdAt:7,
+  event:{type:"tool_call", id:"archive-call", name:"plan", input:wrong ? replacementPlan : sessionChecklist}});
 let recordedStatus = 200, recordedMalformed = "", holdRecorded = false, durableOnly = false, recordedEmpty = false, recordedLive = false;
 let runStreamMode = "", runStreamTarget = "";
 let inlineListStatus = 200, inlineCardStatus = 200, holdInlineList = false, malformedInlineList = "", inlineSucceeded = false, malformedInlineCard = "";
@@ -103,7 +107,7 @@ const attachmentFiles = [
 ].map(file => ({...file,id:new Bun.CryptoHasher("sha256").update(file.bytes).digest("hex")}));
 const attachmentInfo = (file:typeof attachmentFiles[number]) => ({id:file.id,name:file.name,mimeType:file.mimeType,size:file.bytes.length,sessionId:"attachments",createdAt:1});
 let attachmentStatus = 200, attachmentMalformed = "", holdAttachment = false;
-const transcriptEvents = (id: string) => id === "attachments" ? [
+const transcriptEvents = (id: string) => id === "plan-archive" && !archiveReplaced ? [archiveEvent(id)] : id === "attachments" ? [
  {id:"attached-event",sessionId:id,seq:1,createdAt:1,event:{type:"message",role:"user",content:"Recorded files",attachments:attachmentFiles.map(attachmentInfo)}},
  {id:"other-event",sessionId:id,seq:2,createdAt:2,event:{type:"message",role:"user",content:"A separate message"}}
 ] : id === "inline" ? [{id:"inline-message",sessionId:id,seq:1,createdAt:1,event:{type:"message",role:"user",content:"Inspect the recorded inline runs"}}] : id.startsWith("triggered") ? [{ id: "trigger-message", sessionId: id, seq: 1, createdAt: 1, event: { type: "message", role: "user", content: id === "triggered-no-instructions" ? "Recorded trigger session" : "Recorded trigger session\n<trigger_context>\n<trigger_instructions>\nRecorded instructions body\n</trigger_instructions>\n</trigger_context>" } }] : id === "handoffs" ? handoffEvents.map((event,index)=>({id:index?`handoff-event-${index+1}`:projectionId,sessionId:id,seq:index+1,createdAt:index+1,event})) : id === "workflow-details" ? workflowEvents.map((event, index) => ({id: `workflow-event-${index + 1}`, sessionId: id, seq: index + 1, createdAt: index + 1, event})) : id === "contexts" ? ["context-one", "context two/?&", "no-context"].map((eventId, index) => ({
@@ -159,7 +163,7 @@ const readActions = new Set(["ListAgents","GetAgent","GetSession","ReadSessionAt
 const ok = (value: unknown) => new Response(cbor.encode(value) as unknown as BodyInit,{headers:{"content-type":"application/cbor"}});
 const fail = (status: number, message: string) => new Response(cbor.encode({_:"Error",message}) as unknown as BodyInit,{status,headers:{"content-type":"application/cbor"}});
 const agent = (id: string, node: string) => ({id,account:inlineShared ? sharedOwner : account,...(inlineShared ? {accessRole:"writer"} : {}),definition:{name:renamed || `${node} ${id === "beta" ? "Beta assistant" : "Alpha assistant"}`,systemPrompt:"Fixture",model:"fixture",modelProvider:"fixture",mcpServers:[]},stateDir:"",status:"idle",createdAt:1,updatedAt:2});
-const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(id === "plan-only" ? {plan: sessionChecklist} : {}),...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
+const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(["plan-only","plan-archive","plan-live"].includes(id) ? {plan: id !== "plan-only" && archiveReplaced ? replacementPlan : sessionChecklist} : {}),...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
 const run = (id: string, node: string) => ({id,account,rootRunId:id,depth:0,kind:"workflow",origin:"user",title:`${node} Review navigation`,status:recordedLive && id === "failed-run" ? "running" : "succeeded",createdAt:1,updatedAt:2,finishedAt:2,...(id === "failed-run" ? { status: recordedLive ? "running" : "failed", error: { code: "FIXTURE_ERROR", message: "Recorded root failure", detail: { fixture: "root detail" }, stack: "Error: recorded failure\n at workflow.js:2" }, plan: { steps: [{ id: "child-step", label: "Recorded child step", status: "failed" }] }, sourceText: "// Recorded source\nthrow new Error('fixture');" } : {}),...(id === "activity" ? {sourceText:"// Recorded workflow fixture\nreturn 42;"} : {})});
 const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch(req,server) {
   const url=new URL(req.url),path=url.pathname;
@@ -308,6 +312,11 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       const status = payloadStatus, malformed = malformedPayload;
       if (holdPayload) await new Promise<void>(r => pending.add(r));
       if (status !== 200) return fail(status, "Full payload read failed");
+      if (action.sessionId === "plan-archive" && action.seq === 7) {
+        const event = archiveEvent(action.sessionId,archiveMismatch);
+        if (malformed === "session") event.sessionId = "other-session";
+        return ok({_: "GetSessionEventResponse", event});
+      }
       const isInput = action.seq === 2;
       const event = { ...transcriptEvents(action.sessionId).find(row => row.seq === action.seq),
         event: isInput ? { type: "tool_call", id: toolId, name: "read", input: { path: `Full fixture input on ${node}` } }
@@ -4167,6 +4176,79 @@ for (const view of ["Seed", "Sessions"]) {
     await page.goBack();
     await title(page, planTitle("Check the draft", "First conversation"));
   }), browserBudget);
+
+  test(`Seed legacy plan ${view} reopens the signed update after another checklist reuses the step ID`, () => fresh(async page => {
+    try {
+      await page.goto(planSessionLink(view,"plan-archive"));
+      const link = page.getByRole("link",{name:"Plan step: Check the draft"});
+      const address = (await link.getAttribute("href"))!;
+      expect(address).toMatch(/[0-9a-f]{64}\.7/);
+      expect(address).not.toContain("Editorial");
+      await link.click();
+      await title(page,planTitle("Check the draft","First conversation"));
+      await page.getByRole("dialog").getByText("Recorded plan update").waitFor();
+      archiveReplaced = true;
+      await page.reload();
+      await title(page,planTitle("Check the draft","First conversation"));
+      await page.getByRole("dialog").getByText("Editorial checklist").waitFor();
+      await page.goBack();
+      await page.getByRole("link",{name:"Plan step: Different work"}).waitFor();
+      await page.goForward();
+      await title(page,planTitle("Check the draft","First conversation"));
+      const start = reads.length;
+      await fresh(async tab => {
+        await tab.goto(address);
+        await title(tab,planTitle("Check the draft","First conversation"));
+        await tab.getByRole("dialog").getByText("Step 2 of 2 · running").waitFor();
+      });
+      expect(reads.slice(start).some(row=>row.action._==="GetSessionEvent" && row.action.sessionId==="plan-archive" && row.action.seq===7)).toBe(true);
+      payloadStatus = 403;
+      await page.reload();
+      await title(page,"Access denied · Seed · Peer B · Cyberdeck");
+      const historyLength = await page.evaluate(()=>history.length);
+      payloadStatus = 200; archiveMismatch = true;
+      await page.getByRole("dialog").getByRole("button",{name:"Retry"}).click();
+      await title(page,"Plan step not found · Seed · Peer B · Cyberdeck");
+      expect(await page.getByRole("dialog").getByText("Different work").count()).toBe(0);
+      archiveMismatch = false;
+      await page.getByRole("dialog").getByRole("button",{name:"Retry"}).click();
+      await title(page,planTitle("Check the draft","First conversation"));
+      expect(await page.evaluate(()=>history.length)).toBe(historyLength);
+      malformedPayload = "session";
+      await page.reload();
+      await title(page,"Plan step unavailable · Seed · Peer B · Cyberdeck");
+      malformedPayload = "";
+      holdPayload = true;
+      await page.reload();
+      await waitInlineFixture(()=>pending.size>0);
+      await page.evaluate(url => location.hash = new URL(url).hash, href("session/two","peer-a"));
+      holdPayload = false;
+      for (const release of pending) release(); pending.clear();
+      await title(page,"peer-a Second conversation · Seed session · Peer A · Cyberdeck");
+      expect(await page.getByRole("dialog").count()).toBe(0);
+    } finally {
+      archiveReplaced = false; archiveMismatch = false; payloadStatus = 200; malformedPayload = ""; holdPayload = false;
+      for (const release of pending) release(); pending.clear();
+    }
+  }),browserBudget);
+
+  test(`Seed legacy plan ${view} rejects a different live checklist and malformed references`, () => fresh(async page => {
+    try {
+      await page.goto(planSessionLink(view,"plan-live"));
+      const address = (await page.getByRole("link",{name:"Plan step: Check the draft"}).getAttribute("href"))!;
+      expect(address).toMatch(/[0-9a-f]{64}/);
+      archiveReplaced = true;
+      await fresh(async tab => {
+        await tab.goto(address);
+        await title(tab,"Plan step not found · Seed · Peer B · Cyberdeck");
+        await tab.getByRole("dialog").getByText("The original checklist is no longer available in this session.").waitFor();
+      });
+      await page.goto(planSessionLink(view,"plan-live",{panel:"plan",step:currentStep,"plan-ref":"invalid"}));
+      await title(page,"peer-b First conversation · Seed session · Peer B · Cyberdeck");
+      expect(await page.getByRole("dialog").count()).toBe(0);
+      expect(page.url()).not.toContain("plan-ref");
+    } finally { archiveReplaced = false; }
+  }),browserBudget);
 
   test(`Seed plan step ${view} scopes a recorded step to its signed session, run and account`, () => fresh(async page => {
     inlineShared = true;

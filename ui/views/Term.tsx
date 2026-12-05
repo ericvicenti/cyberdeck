@@ -97,7 +97,7 @@ function TermPane({ session, onStatus, onRemove }: { session: LiveSession; onSta
   );
 }
 /** A Seed session in Seed's UI: tool calls, runs, plan, sub-sessions, model and stop/retry. */
-const transcriptKeys = ["panel", "run-page", "step", "plan-run", "event", "tool", "full", "attachment", "workflow-error", "thinking", "detail", "handoff", "trigger-context", "inline-calls", "inline-detail", "inline-tool", "inline-error"];
+const transcriptKeys = ["panel", "run-page", "step", "plan-run", "plan-ref", "event", "tool", "full", "attachment", "workflow-error", "thinking", "detail", "handoff", "trigger-context", "inline-calls", "inline-detail", "inline-tool", "inline-error"];
 function transcriptParams(params: URLSearchParams, next: Extract<SeedAgentsRoute, { key: "agent-session" }>) {
   const result = new URLSearchParams(params);
   for (const key of transcriptKeys) result.delete(key);
@@ -110,6 +110,7 @@ function transcriptParams(params: URLSearchParams, next: Extract<SeedAgentsRoute
   if (next.panel === "plan" && next.stepId) {
     result.set("step", next.stepId);
     if (next.planRunId) result.set("plan-run", next.planRunId);
+    else if (next.planRef) result.set("plan-ref", next.planRef);
   }
   if (next.eventId) result.set("event", next.eventId);
   if (next.panel === "attachment" && next.attachmentId) result.set("attachment", next.attachmentId);
@@ -138,9 +139,11 @@ function NativeSeedSession({ id, node, params }: { id: string; node: string; par
   const eventId = params.get("event") || undefined, toolId = params.get("tool") || undefined;
   const selectedPanel = params.get("panel"), full = params.get("full");
   const attachmentId = params.get("attachment") || undefined;
-  const step = params.get("step"), planRun = params.get("plan-run");
+  const step = params.get("step"), planRun = params.get("plan-run"), planRef = params.get("plan-ref");
+  const validPlanRef = planRef === null || (/^[a-f0-9]{64}(?:\.[1-9]\d{0,15})?$/.test(planRef) &&
+    (!planRef.includes(".") || Number.isSafeInteger(Number(planRef.split(".")[1]))));
   const validId = (id: string | null): id is string => !!id && id.length <= 512 && !/[\u0000-\u001f]/.test(id);
-  const panel = selectedPanel === "plan" && validId(step) && (planRun === null || validId(planRun)) ? "plan" : selectedPanel === "runs" ? "runs" : selectedPanel === "attachment" && eventId && /^[0-9a-f]{64}$/.test(attachmentId || "") ? "attachment" : selectedPanel === "prompt" ? "prompt" : (selectedPanel === "message" || selectedPanel === "context" || selectedPanel === "handoff") && eventId ? selectedPanel : selectedPanel === "tool" && toolId ? "tool" : undefined;
+  const panel = selectedPanel === "plan" && validId(step) && (planRun === null || validId(planRun)) && validPlanRef ? "plan" : selectedPanel === "runs" ? "runs" : selectedPanel === "attachment" && eventId && /^[0-9a-f]{64}$/.test(attachmentId || "") ? "attachment" : selectedPanel === "prompt" ? "prompt" : (selectedPanel === "message" || selectedPanel === "context" || selectedPanel === "handoff") && eventId ? selectedPanel : selectedPanel === "tool" && toolId ? "tool" : undefined;
   // Match the pinned Seed route contract without eagerly loading the full UI in
   // ordinary terminal tabs. Browser cases exercise both adapters together.
   const inlineSelections = (values: (string | null)[]) => {
@@ -180,6 +183,7 @@ function NativeSeedSession({ id, node, params }: { id: string; node: string; par
     })(),
     stepId: panel === "plan" ? step! : undefined,
     planRunId: panel === "plan" && planRun ? planRun : undefined,
+    planRef: panel === "plan" && !planRun && planRef ? planRef : undefined,
     runPage: panel === "runs" && /^[2-4]$/.test(params.get("run-page") || "") ? Number(params.get("run-page")) : undefined,
     attachmentId: panel === "attachment" ? attachmentId : undefined,
     toolId: panel === "tool" ? toolId : undefined,
