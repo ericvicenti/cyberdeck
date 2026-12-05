@@ -63,7 +63,7 @@ credentials should not be replayed from a link.
 | `decisions` / Decisions | expanded queue cards, Add form, answers and drafts | Card headings link to a single item. Repeated `item` parameters restore all expanded cards in stable order. `panel=add` reopens the form. Reads distinguish a missing decision, an unavailable review source, a failed queue and a locked session. Answers and draft text stay out of URLs. The queue belongs to the serving host. |
 | `controls` / Controls | control diagram, bindings/editor, reset notice | Static route/title covered where installed. Binding changes are settings, not navigation. Keyboard/gamepad mode preferences remain local. |
 | `applications` / Applications | application id, Casework example, pairing dialog, reload | Id, unknown-id and unavailable-listing errors/titles covered; failed lookups retain the requested link instead of showing an ordinary app list. Pairing is an explicit operation. Visited generic iframe documents now survive primary-view, application and node navigation. Opening the application card restores its registered entry in the existing iframe, including its initial query and fragment. Opt-in generic SPA navigation restores root-relative child routes/titles via an origin/source/request-bound bridge and keeps one history owner. Commander has a bridge integration for its main views, trainer tabs/inspectors/filters, workshop tabs/run inspection, community directory and active-match menu/chat/help/workshop. Replay reads now distinguish missing, denied, unavailable and invalid content; directory reads have route-bound error titles, retry and hidden-response protection. Match/decision archive reads now validate selected identities, page data and rendered board shapes; missing/denied/unavailable/invalid outcomes retry at the same URL without replacing the inspector or issuing commands (November 10). Other malformed responses and real remote-match availability still need coverage. Unsupported nested links in noncooperating apps report a restoration error. See `docs/EMBEDDED-NAVIGATION.md`. |
-| `applications?app=crate` / Clipper Crate | owned and Rekordbox playlists, folders, query, sort and selected rows | A retained iframe shares canonical child routes and titles with Applications. The parent owns Back/Forward. Existing playback survives view changes. Fresh links read the library without starting audio. Compact ranges and occurrence IDs restore multiselection. Selections exceeding the bridge’s 4,096-character limit are explicitly tab-local. |
+| `applications?app=crate` / Clipper Crate | owned and Rekordbox playlists, folders, query, sort and selected rows | A retained iframe shares canonical child routes and titles with Applications. The parent owns Back/Forward. Existing playback survives view changes. Fresh links read the library without starting audio. Compact ranges and occurrence IDs restore multiselection. Larger selections use a content-addressed row-ID snapshot in Crate’s private library. Reopening its short link reads that snapshot. Missing/denied reads keep the URL, and a delayed save cannot replace a later selection or a restored visit. |
 | `applications?app=soniq` / Soniq | studio track/scene/bar/step, steps/piano editor, library query/category/source/offset, project and export dialogs | Clipper's Studio cooperates with the retained frame for track/scene/bar/step, editor mode, library visibility/query/category/source/page/sample, and the Projects dialog/selected snapshot. Direct links, reload, new tabs, Back/Forward and truthful errors/titles are covered. Links select snapshots without loading them; only Load selected snapshot changes the project. Project list loading, denied/unavailable reads, retry and late-response isolation are covered. A real AudioContext with a verified silent sink survives dialog/history/primary-view changes. External project changes retain selected IDs with honest errors; delayed load/import completions cannot reset a later selection or navigation round trip. Invalid-link recovery uses parent history and retains the same iframe. Piano-roll octave 0–8 now restores through canonical links, reload and history; the default 4 is omitted. Nondefault visible ranges name the title, and switching editors retains the selected range without changing notes or audio ownership. Starlight's separate older prototype is preserved. |
 | `applications?app=afterglow` / AfterglowFrame + BoticalMedia/public/navigation.js | child route, season/episode, search/filter, person dialog, music and YouTube state | Existing bridge retained: exact origin+source, parent-only history, route restoration, stable iframe, title cleanup. Browser regressions now prove document/timer continuity across primary views, other apps and node changes, plus hidden-message isolation and route/title restoration. A pending parent route rejects stale child acknowledgements. Missing, malformed and legacy child routes normalize with replace, preserving the iframe document and prior history. No production media is played by these checks. |
 | `applications?app=vimm` / Vault | tabs, system, query, letter, page; selected retro title modal | Covered. `game=<catalog-id>` restores a detail from its shelf/catalog/list context on fresh open, reload and history without starting playback. Invalid tab/system/query/letter/page/game values normalize; missing IDs retain an honest error/title. My list and ready-to-play metadata remain browser-local by design. |
@@ -1591,3 +1591,25 @@ For Crate, run `CYBERDECK_TEST_UI=<Cyberdeck>/dist/ui bun test --timeout 90000`
 from Clipper’s Crate checkout. The embedded test uses generated silence and the
 real parent bundle. The local Crate README documents the stable selection format
 and the optional loopback static-asset origin.
+
+
+### Decisions and registered application links
+
+Each Decisions card heading is a link to `#/decisions?item=<id>`. More and Less
+preserve the other expanded cards. The Add form can be opened over a selection
+with `panel=add`. Browser history restores the form and selection. Sharing a
+link carries neither the answer nor the Add form’s draft. A missing review from
+an unavailable PR source can be retried at its original URL.
+
+Opening an application card asks its existing iframe to render the registered
+entry path, query and fragment. The parent replaces the card URL with the
+child’s canonical acknowledgement. A deep link, the Applications list and
+the entry page remain three separate destinations in browser history.
+
+Build first and run the following checks. Set `CYBERDECK_TEST_ASSETS` to a
+loopback server for an installed UI bundle to use the same read-only fixtures.
+
+```sh
+bun test tests/navigation-browser.test.ts --test-name-pattern Decisions
+bun test tests/embedded-navigation.test.ts tests/afterglow-navigation.test.ts --timeout 90000
+```
