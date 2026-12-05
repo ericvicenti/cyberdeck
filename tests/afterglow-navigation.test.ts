@@ -94,6 +94,7 @@ const parent = Bun.serve({
     }
     if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [] });
     if (path.startsWith("/api/")) return Response.json({ error: "Not part of fixture" }, { status: 404 });
+    if (process.env.CYBERDECK_TEST_ASSETS) return fetch(new URL(path, process.env.CYBERDECK_TEST_ASSETS));
     const file = Bun.file(join(import.meta.dir, "../dist/ui", path === "/" ? "index.html" : path));
     return (await file.exists()) ? new Response(file) : new Response("Not found", { status: 404 });
   },

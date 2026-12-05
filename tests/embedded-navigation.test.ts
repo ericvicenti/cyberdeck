@@ -3,13 +3,19 @@ import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 
 const ui = process.env.CYBERDECK_TEST_UI || join(import.meta.dir, "../dist/ui");
+async function asset(path: string) {
+  const origin = process.env.CYBERDECK_TEST_ASSETS;
+  if (origin) return fetch(new URL(path, origin));
+  const file = Bun.file(join(ui, path === "/" ? "index.html" : path));
+  return await file.exists() ? new Response(file) : new Response("Not found", { status: 404 });
+}
 let parentOrigin = "";
 let fixtureName = "Fixture";
 let fixtureEntry = "library";
 const errors: string[] = [];
 const child = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
   const url = new URL(request.url);
-  if (url.pathname === "/embedded-navigation.js") return new Response(Bun.file(join(ui, "embedded-navigation.js")));
+  if (url.pathname === "/embedded-navigation.js") return asset(url.pathname);
   if (url.pathname === "/plain") return new Response("<!doctype html><h1>Uncooperative app</h1>", { headers: { "content-type": "text/html" } });
   return new Response(`<!doctype html><title>Library</title><h1>Loading</h1><output id="route"></output>
     <button id="next">Next</button><button id="replace">Replace</button><button id="same">Same</button>
@@ -40,8 +46,7 @@ const parent = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) 
   ] });
   if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "local", name: "Local" }, nodes: [] });
   if (path.startsWith("/api/")) return Response.json({ error: "Fixture only" }, { status: 404 });
-  const file = Bun.file(join(ui, path === "/" ? "index.html" : path));
-  return await file.exists() ? new Response(file) : new Response("Not found", { status: 404 });
+  return asset(path);
 } });
 parentOrigin = parent.url.origin;
 let browser: Browser, page: Page;
