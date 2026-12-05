@@ -171,6 +171,7 @@ async function mockSpotify(
     let json: unknown;
     if (path === "/me")
       json = { id: "listener1", display_name: "Test listener" };
+    else if (path === "/tracks/track1") json = track;
     else if (path === "/me/playlists" && request.method() === "POST")
       json = {
         id: "playlist2",
@@ -697,6 +698,9 @@ test("catalog navigation, playlist editing, queue, library, radio and video stay
         (r) => r.path.startsWith("/me/library?") && r.method === "PUT",
       ),
     ).toBe(true);
+    await page.evaluate(() => (window as any).playerBeforeDialog = (window as any).testPlayer);
+    const playerCommands = () => requests.filter(row => row.path.startsWith("/me/player") && row.method !== "GET").length;
+    const commandsBeforeDialog = playerCommands();
     await page
       .getByRole("button", { name: "Add to playlist", exact: true })
       .click();
@@ -716,6 +720,8 @@ test("catalog navigation, playlist editing, queue, library, radio and video stay
           r.body.uris[0] === track.uri,
       ),
     ).toBe(true);
+    expect(await page.evaluate(() => (window as any).sdkConnected && (window as any).testPlayer === (window as any).playerBeforeDialog && (window as any).sdkDisconnects === 0)).toBe(true);
+    expect(playerCommands()).toBe(commandsBeforeDialog);
     await page
       .getByRole("button", { name: "Find radio mixes", exact: true })
       .click();
@@ -1154,3 +1160,146 @@ test("late music reads cannot paint a newer selection or a hidden primary view",
     expect(errors).toEqual([]);
   } finally { release?.(); await page.close(); }
 }, 45000);
+
+test("playlist dialog links restore a track and playlist page across login, Back and reload without starting playback", async () => {
+  const {page,errors} = await setup();
+  const shelf = "#/applications?app=afterglow&id=playlist1&shelf=playlist&tab=music";
+  const expectedTitle = (text:string) => page.waitForFunction(title => document.title === title,text+" · Music · Afterglow · Cyberdeck");
+  try {
+    const requests = await mockSpotify(page);
+    const pageReads:number[] = [];
+    await page.route("https://api.spotify.com/v1/me/playlists?limit=50&offset=*",route => {
+      const offset=Number(new URL(route.request().url()).searchParams.get("offset"));pageReads.push(offset);
+      return route.fulfill({json:{items:[{id:"list"+offset,name:"Page list "+offset,owner:{id:"listener1"}}],
+        next:offset===0?"https://api.spotify.com/v1/me/playlists?limit=50&offset=50":null}});
+    });
+    await login(page,{route:shelf}); await expectedTitle("Focus playlist");
+    const music=page.getByTestId("afterglow-music");
+    await music.evaluate(element => (window as any).retainedMusic=element.querySelector(".music-app"));
+    const length=await page.evaluate(()=>history.length);
+    await page.getByLabel("Actions for Test song",{exact:true}).click();
+    await page.getByRole("button",{name:"Add to playlist",exact:true}).click();
+    await expectedTitle("Add to playlist · Test song");
+    const address=page.url(), dialog=page.getByRole("dialog",{name:"Add to playlist"});
+    expect(address).toContain("track=track1"); await dialog.getByRole("button",{name:"Page list 0"}).waitFor();
+    await dialog.getByRole("button",{name:"More playlists"}).click();
+    await expectedTitle("Add to playlist · Test song · Page 2");
+    const second=page.url(); expect(second).toContain("playlist-page=2");
+    await dialog.getByRole("button",{name:"Page list 50"}).waitFor();
+    await page.goBack(); await expectedTitle("Add to playlist · Test song"); expect(page.url()).toBe(address);
+    await page.goBack(); await expectedTitle("Focus playlist"); expect(await dialog.count()).toBe(0);
+    await page.goForward(); await expectedTitle("Add to playlist · Test song");
+    await page.goForward(); await expectedTitle("Add to playlist · Test song · Page 2");
+    expect(await page.evaluate(()=>history.length)).toBe(length+2);
+    expect(await music.evaluate(element=>element.querySelector(".music-app")===(window as any).retainedMusic)).toBe(true);
+    await page.reload(); await expectedTitle("Add to playlist · Test song · Page 2");
+    expect(pageReads).toContain(50);
+    const fresh=await setup();
+    try {
+      const freshRequests=await mockSpotify(fresh.page);
+      const first=new URL(address).hash;
+      await fresh.page.goto(base+"/"+first);
+      await fresh.page.waitForFunction(()=>document.title==="Spotify connection required · Music · Afterglow · Cyberdeck");
+      await login(fresh.page,{route:first});
+      await fresh.page.getByRole("dialog").getByRole("button",{name:"Focus playlist"}).waitFor();
+      expect(fresh.page.url()).toBe(address);
+      expect(freshRequests.filter(r=>r.method!=="GET")).toEqual([]);
+    } finally {await fresh.page.close();}
+    expect(requests.filter(r=>r.method!=="GET")).toEqual([]);expect(errors).toEqual([]);
+  } finally {await page.close();}
+},90000);
+
+test("playlist dialog rename verifies the selected playlist and preserves a private draft until it closes",async()=>{
+  const {page,errors}=await setup();
+  try {
+    const requests=await mockSpotify(page);
+    const link="#/applications?app=afterglow&dialog=rename&id=playlist1&shelf=playlist&tab=music";
+    let editable=true;
+    await page.route("https://api.spotify.com/v1/playlists/playlist1",route=>editable?route.fallback():route.fulfill({json:{
+      id:"playlist1",name:"Read-only playlist",owner:{id:"someone-else"},items:{items:[],next:null}}}));
+    await login(page,{route:link});
+    const form=page.getByRole("dialog"), input=form.getByLabel("Playlist name");
+    await page.waitForFunction(()=>document.title==="Rename playlist · Focus playlist · Music · Afterglow · Cyberdeck");
+    expect(await input.inputValue()).toBe("Focus playlist");
+    await input.fill("a private unsaved name");
+    expect(page.url()).toBe(base+"/"+link);
+    await page.keyboard.press("Escape"); await form.waitFor({state:"hidden"});
+    await page.goBack(); await input.waitFor();expect(await input.inputValue()).toBe("Focus playlist");
+    editable=false;await page.reload();
+    await page.waitForFunction(()=>document.title==="Playlist access denied · Music · Afterglow · Cyberdeck");
+    expect(await form.getByRole("button",{name:"Save playlist"}).count()).toBe(0);
+    const before=await page.evaluate(()=>history.length);
+    editable=true;await form.getByRole("button",{name:"Retry",exact:true}).click();await input.waitFor();
+    expect(await page.evaluate(()=>history.length)).toBe(before);
+    await form.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Create playlist",exact:true}).click();
+    await page.waitForFunction(()=>document.title==="New playlist · Music · Afterglow · Cyberdeck");
+    expect(await input.inputValue()).toBe("");await page.reload();await input.waitFor();expect(await input.inputValue()).toBe("");
+    expect(requests.filter(r=>r.method!=="GET")).toEqual([]);expect(errors).toEqual([]);
+  } finally {await page.close();}
+},90000);
+
+test("playlist dialog rejects missing or mismatched tracks and discards late reads after leaving Music",async()=>{
+  const {page,errors}=await setup();
+  try{
+    const requests=await mockSpotify(page);
+    let status=404, hold=false, release: (()=>void)|undefined;
+    await page.route("https://api.spotify.com/v1/tracks/absent",async route=>{
+      if(hold)await new Promise<void>(resolve=>{release=resolve;});
+      await route.fulfill({status,json:status===200?track:{error:{message:"Missing track"}}});
+    });
+    const address="#/applications?app=afterglow&dialog=add&tab=music&track=absent";
+    await login(page,{route:address});await page.waitForFunction(()=>document.title==="Music content not found · Music · Afterglow · Cyberdeck");
+    const dialog=page.getByRole("dialog");status=200;await dialog.getByRole("button",{name:"Retry"}).click();
+    await page.waitForFunction(()=>document.title==="Playlist dialog unavailable · Music · Afterglow · Cyberdeck");
+    expect(await dialog.getByRole("button",{name:"Focus playlist"}).count()).toBe(0);
+    hold=true;const read=page.waitForRequest("https://api.spotify.com/v1/tracks/absent");await dialog.getByRole("button",{name:"Retry"}).click();await read;
+    await page.evaluate(()=>location.hash="#/data");await page.waitForFunction(()=>document.title==="Data · Cyberdeck");
+    release!();await page.waitForTimeout(100);
+    expect(await page.title()).toBe("Data · Cyberdeck");expect(await page.getByRole("dialog").count()).toBe(0);
+    const malformed="#/applications?app=afterglow&dialog=add&tab=music&track=a%2Fb";
+    await page.goto(base+"/"+malformed);await page.waitForFunction(()=>location.hash==="#/applications?app=afterglow&tab=music");
+    expect(await page.getByRole("dialog").count()).toBe(0);
+    expect(requests.filter(r=>r.method!=="GET")).toEqual([]);expect(errors).toEqual([]);
+  }finally{await page.close();}
+},90000);
+
+test("music sections and the expanded playlist list reopen together after sign-in and history traversal",async()=>{
+  const {page,errors}=await setup();
+  try{
+    const requests=await mockSpotify(page);
+    const next="https://api.spotify.com/v1/me/playlists?limit=50&offset=50";
+    const list=(name:string)=>({id:name,uri:"spotify:playlist:"+name,name,owner:{id:"listener1"},images:[]});
+    await page.route("https://api.spotify.com/v1/me/playlists?**",route=>{
+      const later=new URL(route.request().url()).searchParams.has("offset");
+      return route.fulfill({json:{items:[list(later?"Second":"First")],next:later?null:next,total:51}});
+    });
+    const direct="#/applications?app=afterglow&list-page=2&section=archive&section=connection&tab=music";
+    await page.goto(base+"/"+direct);
+    await page.waitForFunction(()=>document.querySelector<HTMLDetailsElement>(".music-welcome details")?.open);
+    await login(page,{route:direct});
+    const lists=page.locator(".music-playlist-links");
+    await lists.getByRole("button",{name:"Second",exact:true}).waitFor();
+    await page.waitForFunction(()=>document.title==="Music archive · Playback & connection · Playlists · Page 2 · Music · Afterglow · Cyberdeck");
+    expect(await page.locator("details.music-storage[open]").count()).toBe(2);
+    expect(await page.locator("details.music-devices[open]").count()).toBe(1);
+    const count=await page.evaluate(()=>history.length);
+    await page.locator(".music-sidebar .music-storage summary").click();
+    expect(await page.locator("details.music-storage[open]").count()).toBe(0);
+    await page.goBack();await page.waitForFunction(()=>document.querySelectorAll("details.music-storage[open]").length===2);
+    await page.goForward();await page.waitForFunction(()=>document.querySelectorAll("details.music-storage[open]").length===0);
+    expect(await page.evaluate(()=>history.length)).toBe(count+1);
+    await page.reload();await lists.getByRole("button",{name:"Second",exact:true}).waitFor();
+    await page.goto(base+"/#/applications?app=afterglow&section=unknown&section=connection&section=connection&tab=music");
+    await page.waitForFunction(()=>location.hash==="#/applications?app=afterglow&section=connection&tab=music");
+    await lists.getByRole("button",{name:"More playlists"}).click();
+    await lists.getByRole("button",{name:"Second",exact:true}).waitFor();
+    expect(page.url()).toContain("list-page=2");
+    await page.goBack();await lists.getByRole("button",{name:"More playlists"}).waitFor();
+    expect(await lists.getByRole("button",{name:"Second",exact:true}).count()).toBe(0);
+    await page.goto(base+"/#/applications?app=afterglow&list-page=3&tab=music");
+    await page.getByRole("alert").filter({hasText:"Playlist page not found"}).waitFor();
+    expect(await page.title()).toContain("Playlist page not found");
+    expect(requests.filter(row=>row.method!=="GET")).toEqual([]);expect(errors).toEqual([]);
+  }finally{await page.close();}
+},90000);

@@ -133,10 +133,12 @@ export function spotifyReturnHash(hash: string): string {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
   const source = new URLSearchParams(query), params = new URLSearchParams();
   const music = path === "spotify" || isMusicRoute(path, source);
-  if (music) for (const key of ["node", "q", "shelf", "id", "page", "immersive", "radio", "recording"]) {
+  if (music) for (const key of ["node", "q", "shelf", "id", "page", "immersive", "radio", "recording", "dialog", "track", "playlist-page", "list-page"]) {
     const value = source.get(key)?.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, key === "recording" ? 512 : 300);
     if (value) params.set(key, value);
   }
+  if (music) for (const section of ["archive","connection"])
+    if (source.getAll("section").includes(section)) params.append("section",section);
   return musicHash(params);
 }
 export async function connectSpotify(clientId: string): Promise<void> {

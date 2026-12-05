@@ -164,7 +164,7 @@ test("desk view: talk button and the not-configured card render", async () => {
   expect(await page.evaluate(() => localStorage.getItem("cyberdeck-voice-mode"))).toBe("push-to-talk");
   await page.click('[data-testid="voice-mode-hands-free"]');
   expect(await page.textContent('[data-testid="voice-state"]')).toContain("tap to talk");
-  expect(await page.textContent('[data-testid="voice-status"]')).toContain("e2e-node");
+  await page.getByTestId("voice-status").filter({hasText:"e2e-node"}).waitFor();
   expect(await page.textContent('[data-testid="voice-transcript"]')).toContain("transcript");
   // the Fleet / Services / Agents glance sits under the TALK button; this node has no fleet dir and says so
   await page.waitForFunction(() => document.querySelector('[data-testid="glance-empty"]')?.textContent?.includes("No fleet dir"));

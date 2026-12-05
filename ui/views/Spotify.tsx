@@ -30,6 +30,7 @@ import {
   spotifyLocation,
   spotifyRouteParams,
   type SpotifyLocation,
+  type MusicSection,
   MUSIC_VIEW,
   musicHash,
   musicParams,
@@ -43,6 +44,7 @@ import {
 } from "../lib/icons";
 import "./spotify.css";
 import { SpotifyRecordings, useRecordingPlayback } from "./SpotifyRecordings";
+import { SpotifyPlaylistDialog } from "./SpotifyPlaylistDialog";
 import { SpotifyVisualizer } from "./SpotifyVisualizer";
 
 type Card = (SpotifyAlbum | SpotifyArtist | SpotifyPlaylist) & {
@@ -97,8 +99,11 @@ export function Spotify({
     "Browser playback saves audio to your listening journal",
   );
   const savedAudio = useRef<HTMLAudioElement | null>(null);
-  const [playlists, setPlaylists] = useState<SpotifyPlaylist[]>([]);
-  const [playlistNext, setPlaylistNext] = useState<string | null>(null);
+  const [playlistRows, setPlaylists] = useState<SpotifyPlaylist[]>([]);
+  const [playlistNext, setPlaylistNext] = useState(false);
+  const [listRetry, setListRetry] = useState(0);
+  const [listFailure, setListFailure] = useState("");
+  const [listReady, setListReady] = useState("");
   const [query, setQuery] = useState("");
   const [shelf, setShelf] = useState<Shelf>(emptyShelf);
   const [resolvedRouteKey, setResolvedRouteKey] = useState("");
@@ -114,10 +119,6 @@ export function Spotify({
   const [volume, setVolume] = useState(50);
   const [immersive, setImmersive] = useState(false);
   const [videoActive, setVideoActive] = useState(false);
-  const [addTrack, setAddTrack] = useState<SpotifyTrack | null>(null);
-  const [playlistName, setPlaylistName] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editingPlaylist, setEditingPlaylist] = useState(false);
   const [saved, setSaved] = useState<Record<string, boolean>>({});
   const [archiveStatus, setArchiveStatus] = useState(
     "Metadata saves on this browser and this Cyberdeck node",
@@ -141,8 +142,15 @@ export function Spotify({
   } catch (e) {
     originError = (e as Error).message;
   }
-  const routeKey = params.toString();
-  const currentLocation = spotifyLocation(params).location;
+  const parsed = spotifyLocation(params);
+  const currentLocation = parsed.location;
+  const routeKey = spotifyRouteParams(params, {...currentLocation, dialog:undefined, trackId:undefined, playlistPage:undefined, sections:[], listPage:1}).toString();
+  const fullHash = musicHash(params);
+  const canonicalHash = musicHash(parsed.canonical);
+  useEffect(() => {
+    if (visible && location.hash === fullHash && fullHash !== canonicalHash)
+      writeRoute(MUSIC_VIEW, musicParams(parsed.canonical), "replace");
+  }, [visible, fullHash, canonicalHash]);
   const activeRouteFailure = routeFailure?.key === routeKey ? routeFailure : null;
   const failRoute = (e: unknown) => {
     const status = (e as { status?: number })?.status;
@@ -150,13 +158,7 @@ export function Spotify({
     setRouteFailure({ key: routeKey, title: status === 403 ? "Music access denied" : status === 404 ? "Music content unavailable" : status === 429 ? "Music rate limited" : "Music unavailable", message: (e as Error)?.message || "This music view could not be loaded." });
   };
   const navigateMusic = (
-    next: Pick<SpotifyLocation, "shelf"> &
-      Partial<
-        Pick<
-          SpotifyLocation,
-          "id" | "query" | "page" | "immersive" | "radio" | "recording"
-        >
-      >,
+    next: Pick<SpotifyLocation, "shelf"> & Partial<Omit<SpotifyLocation,"shelf">>,
     mode: "push" | "replace" = "push",
   ) =>
     writeRoute(
@@ -164,6 +166,15 @@ export function Spotify({
       musicParams(spotifyRouteParams(readRoute().params, next)),
       mode,
     );
+  const toggleSection = (section: MusicSection) => {
+    const sections = currentLocation.sections.includes(section) ? currentLocation.sections.filter(value => value !== section) : [...currentLocation.sections, section].sort();
+    navigateMusic({...currentLocation,sections});
+  };
+  const morePlaylists = () => navigateMusic({...currentLocation,listPage:currentLocation.listPage + 1});
+  const sectionName = currentLocation.sections.map(value => value === "archive" ? "Music archive" : connected ? "Playback & connection" : "Connection details").join(" · ");
+  const openPlaylistDialog = (dialog?: SpotifyLocation["dialog"], trackId?: string, playlistPage?: number, mode: "push" | "replace" = "push") => {
+    navigateMusic({...currentLocation, dialog, trackId, playlistPage, immersive:false, recording:""}, mode);
+  };
   const navigateEntity = (entity: Card) =>
     navigateMusic({ shelf: entity.kind, id: entity.id });
   const navigateCollection = (kind: string) =>
@@ -260,20 +271,44 @@ export function Spotify({
       archive("listen", `${Date.now()}:${crypto.randomUUID()}`, state.item);
     }
   };
-  const loadPlaylists = async (next?: string) => {
-    const version = accountGeneration.current;
-    const data = await readApi<SpotifyPage<SpotifyPlaylist | null>>(
-      next || "/me/playlists?limit=50",
-    );
-    if (alive.current && version === accountGeneration.current) {
-      setPlaylists((old) =>
-        next
-          ? [...old, ...(data.items.filter(Boolean) as SpotifyPlaylist[])]
-          : (data.items.filter(Boolean) as SpotifyPlaylist[]),
-      );
-      setPlaylistNext(data.next);
-    }
-  };
+  const listOwner = JSON.stringify([account, currentLocation.listPage]);
+  const playlists = listReady === listOwner ? playlistRows : [];
+  useEffect(() => {
+    if (!visible || !connected || !accountRef.current) return;
+    let active = true;
+    setListReady(""); setListFailure(""); setPlaylistNext(false);
+    const load = async () => {
+      const items: SpotifyPlaylist[] = [];
+      const seen = new Set<string>();
+      let path = "/me/playlists?limit=50";
+      for (let page = 1; page <= currentLocation.listPage; page++) {
+        const data = await readApi<SpotifyPage<SpotifyPlaylist | null>>(path);
+        if (!active) return;
+        if (!Array.isArray(data?.items) || data.items.some(row => row && (typeof row.id !== "string" || typeof row.name !== "string")))
+          throw new Error("Invalid playlist list");
+        if (typeof data.total === "number" && currentLocation.listPage > Math.max(1, Math.ceil(data.total / 50)))
+          throw new Error("Playlist page not found");
+        items.push(...data.items.filter((row): row is SpotifyPlaylist => !!row));
+        if (page === currentLocation.listPage) {
+          setPlaylists(items); setPlaylistNext(!!data.next); setListReady(listOwner); return;
+        }
+        if (!data.next) throw new Error("Playlist page not found");
+        const next = spotifyPagePath(data.next);
+        if (next.split("?")[0] !== "/me/playlists" || next === path || seen.has(next))
+          throw new Error("Invalid playlist continuation");
+        seen.add(path); path = next;
+      }
+    };
+    void load().catch(error => {
+      if (active) {
+        setPlaylists([]); setPlaylistNext(false); setListReady(listOwner);
+        setListFailure(error?.message === "Playlist page not found" ? error.message :
+          error?.status === 401 || error?.status === 403 ? "Playlist list access denied" : "Playlists unavailable");
+        if (!spotifyConnected()) report(error);
+      }
+    });
+    return () => { active = false; };
+  },[visible,connected,account,name,listOwner,listRetry]);
   useEffect(() => {
     alive.current = true;
     finishSpotifyLogin()
@@ -326,7 +361,6 @@ export function Spotify({
       setName(me.display_name);
       archive("response", "/me", me);
       const results = await Promise.allSettled([
-        loadPlaylists(),
         refreshDevices(),
         refreshPlayback(),
       ]);
@@ -366,9 +400,9 @@ export function Spotify({
   useEffect(() => {
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (immersive) closeImmersive();
-        setAddTrack(null);
-        setCreateOpen(false);
+        if (!visible || location.hash !== fullHash) return;
+        if (currentLocation.dialog) openPlaylistDialog();
+        else if (immersive) closeImmersive();
       }
     };
     const fullscreen = () => {
@@ -380,7 +414,7 @@ export function Spotify({
       document.removeEventListener("keydown", escape);
       document.removeEventListener("fullscreenchange", fullscreen);
     };
-  }, [immersive, routeKey]);
+  }, [visible, immersive, fullHash]);
   useEffect(() => {
     if (!visible) {
       setVideoActive(false);
@@ -856,12 +890,7 @@ export function Spotify({
     });
   };
   useEffect(() => {
-    if (!visible || location.hash !== musicHash(params)) return;
-    const parsed = spotifyLocation(params);
-    if (musicHash(parsed.canonical) !== location.hash) {
-      writeRoute(MUSIC_VIEW, musicParams(parsed.canonical), "replace");
-      return;
-    }
+    if (!visible || location.hash !== canonicalHash) return;
     const requested = parsed.location;
     immersiveClosing.current = false;
     setQuery(requested.query);
@@ -913,10 +942,11 @@ export function Spotify({
     return () => { routeGeneration.current++; viewGeneration.current++; };
   }, [visible, connected, account, routeKey, routeRetry]);
   useRouteTitle(
-    visible && connected && !currentLocation.recording && location.hash === musicHash(params)
-      ? activeRouteFailure ? `${activeRouteFailure.title} · Music · Afterglow`
+    visible && (connected || !!sectionName || currentLocation.listPage > 1) && !currentLocation.dialog && !currentLocation.recording && location.hash === musicHash(params)
+      ? !connected ? `${sectionName || "Playlist list"}${currentLocation.sections.includes("archive") || currentLocation.listPage > 1 ? " · Spotify connection required" : ""} · Music · Afterglow`
+        : activeRouteFailure ? `${activeRouteFailure.title} · Music · Afterglow`
         : resolvedRouteKey !== routeKey ? "Loading music… · Afterglow"
-        : shelf.kind === "home" ? "Music · Afterglow" : `${shelf.title} · Music · Afterglow`
+        : [listReady === listOwner && listFailure, sectionName, currentLocation.listPage > 1 && `Playlists · Page ${currentLocation.listPage}`, shelf.kind !== "home" && shelf.title, "Music", "Afterglow"].filter(Boolean).join(" · ")
       : undefined,
   );
   const toggleSave = async (uri: string) => {
@@ -964,8 +994,8 @@ export function Spotify({
     URL.revokeObjectURL(url);
   };
   const storageControls = (
-    <details className="music-storage">
-      <summary>Music archive</summary>
+    <details className="music-storage" open={currentLocation.sections.includes("archive")}>
+      <summary onClick={event => {event.preventDefault();toggleSection("archive");}}>Music archive</summary>
       <p>
         {archiveStatus}. History and fetched metadata have no automatic expiry.
         The node’s SQLite archive survives browser data removal. Browser audio
@@ -1064,8 +1094,7 @@ export function Spotify({
     setSdkStatus("");
     setSaved({});
     setImmersive(false);
-    setAddTrack(null);
-    setCreateOpen(false);
+
     lastListen.current = "";
     if (document.fullscreenElement === root.current)
       await document.exitFullscreen();
@@ -1190,7 +1219,7 @@ export function Spotify({
               >
                 {saved[t.uri] ? "Unlike song" : "Like / unlike song"}
               </button>
-              <button onClick={() => setAddTrack(t)}>Add to playlist</button>
+              <button onClick={() => openPlaylistDialog("add", t.id)}>Add to playlist</button>
               <button
                 onClick={() =>
                   navigateSearch(
@@ -1376,8 +1405,8 @@ export function Spotify({
               browsed metadata are saved here and backed up to this Cyberdeck
               node.
             </p>
-            <details>
-              <summary>Connection details</summary>
+            <details open={currentLocation.sections.includes("connection")}>
+              <summary onClick={event => {event.preventDefault();toggleSection("connection");}}>Connection details</summary>
               <p className="music-fine">
                 Your existing Cyberdeck app is configured. This browser returns
                 to:
@@ -1390,6 +1419,7 @@ export function Spotify({
                 library and playlist editing.
               </p>
             </details>
+            {(currentLocation.sections.includes("archive") || currentLocation.listPage > 1) && <p className="music-fine">Connect Spotify to open your archived music and playlists.</p>}
             {originError && <p role="alert">{originError}</p>}
             {account && (
               <SpotifyRecordings account={account} playback={recordingPlayback} recordingId={currentLocation.recording} visible={visible} onSelect={selectRecording} />
@@ -1426,15 +1456,12 @@ export function Spotify({
                 <span className="music-eyebrow">PLAYLISTS</span>
                 <button
                   aria-label="Create playlist"
-                  onClick={() => {
-                    setEditingPlaylist(false);
-                    setPlaylistName("");
-                    setCreateOpen(true);
-                  }}
+                  onClick={() => openPlaylistDialog("new")}
                 >
                   +
                 </button>
               </div>
+              {listFailure && listReady === listOwner && <div role="alert">{listFailure} <button onClick={() => setListRetry(value => value + 1)}>Retry playlists</button></div>}
               <div className="music-playlist-links">
                 {playlists.map((p) => (
                   <button
@@ -1447,11 +1474,7 @@ export function Spotify({
                 {playlistNext && (
                   <button
                     disabled={busy}
-                    onClick={() =>
-                      void run(() =>
-                        loadPlaylists(spotifyPagePath(playlistNext)),
-                      )
-                    }
+                    onClick={morePlaylists}
                   >
                     More playlists
                   </button>
@@ -1587,11 +1610,7 @@ export function Spotify({
                           {canEdit && (
                             <button
                               className="music-button"
-                              onClick={() => {
-                                setEditingPlaylist(true);
-                                setPlaylistName(shelf.title);
-                                setCreateOpen(true);
-                              }}
+                              onClick={() => openPlaylistDialog("rename")}
                             >
                               Rename playlist
                             </button>
@@ -1643,11 +1662,7 @@ export function Spotify({
                         <h3>Your playlists</h3>
                         <button
                           className="music-text"
-                          onClick={() => {
-                            setEditingPlaylist(false);
-                            setPlaylistName("");
-                            setCreateOpen(true);
-                          }}
+                          onClick={() => openPlaylistDialog("new")}
                         >
                           + New playlist
                         </button>
@@ -1659,11 +1674,7 @@ export function Spotify({
                         <button
                           className="music-button"
                           disabled={busy}
-                          onClick={() =>
-                            void run(() =>
-                              loadPlaylists(spotifyPagePath(playlistNext)),
-                            )
-                          }
+                          onClick={morePlaylists}
                         >
                           More playlists
                         </button>
@@ -1775,8 +1786,8 @@ export function Spotify({
                   )}
                 </section>
               )}
-              <details className="music-devices">
-                <summary>
+              <details className="music-devices" open={currentLocation.sections.includes("connection")}>
+                <summary onClick={event => {event.preventDefault();toggleSection("connection");}}>
                   Playback & connection{" "}
                   <span>{sdkStatus || "Press Play to listen here"}</span>
                 </summary>
@@ -2078,119 +2089,23 @@ export function Spotify({
           </footer>
         </>
       )}
-      {(addTrack || createOpen) && (
-        <div
-          className="music-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-label={addTrack ? "Add to playlist" : "Playlist details"}
-        >
-          <div>
-            <button
-              className="music-modal-close"
-              aria-label="Close dialog"
-              onClick={() => {
-                setAddTrack(null);
-                setCreateOpen(false);
-              }}
-            >
-              ×
-            </button>
-            {addTrack ? (
-              <>
-                <h2>Add to playlist</h2>
-                <p>{addTrack.name}</p>
-                {playlists
-                  .filter((p) => p.owner?.id === account || p.collaborative)
-                  .map((p) => (
-                    <button
-                      className="music-button"
-                      key={p.id}
-                      disabled={busy}
-                      onClick={() =>
-                        void run(async () => {
-                          await spotifyApi(`/playlists/${p.id}/items`, "POST", {
-                            uris: [addTrack.uri],
-                          });
-                          setNotice(`Added to ${p.name}`);
-                          setAddTrack(null);
-                        })
-                      }
-                    >
-                      {p.name}
-                    </button>
-                  ))}
-                {playlistNext && (
-                  <button
-                    className="music-button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(() =>
-                        loadPlaylists(spotifyPagePath(playlistNext)),
-                      )
-                    }
-                  >
-                    More playlists
-                  </button>
-                )}
-                <button
-                  className="music-button"
-                  onClick={() => {
-                    setEditingPlaylist(false);
-                    setPlaylistName("");
-                    setCreateOpen(true);
-                    setAddTrack(null);
-                  }}
-                >
-                  Create a playlist
-                </button>
-              </>
-            ) : (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void run(async () => {
-                    if (
-                      editingPlaylist &&
-                      canEdit &&
-                      playlistName &&
-                      shelf.entity
-                    ) {
-                      await spotifyApi(`/playlists/${shelf.entity.id}`, "PUT", {
-                        name: playlistName.trim(),
-                      });
-                      await openEntity(shelf.entity);
-                    } else {
-                      const p = await spotifyApi<SpotifyPlaylist>(
-                        "/me/playlists",
-                        "POST",
-                        { name: playlistName.trim(), public: false },
-                      );
-                      navigateEntity({ ...p, kind: "playlist" });
-                    }
-                    await loadPlaylists();
-                    setCreateOpen(false);
-                  });
-                }}
-              >
-                <h2>{editingPlaylist ? "Rename playlist" : "New playlist"}</h2>
-                <label htmlFor="music-playlist-name">Playlist name</label>
-                <input
-                  id="music-playlist-name"
-                  autoFocus
-                  value={playlistName}
-                  onChange={(e) => setPlaylistName(e.target.value)}
-                />
-                <button
-                  className="music-button music-primary"
-                  disabled={busy || !playlistName.trim()}
-                >
-                  Save playlist
-                </button>
-              </form>
-            )}
-          </div>
-        </div>
+      {visible && currentLocation.dialog && (
+        <SpotifyPlaylistDialog
+          key={JSON.stringify([account, currentLocation.dialog, currentLocation.trackId, currentLocation.id, currentLocation.playlistPage])}
+          view={currentLocation} connected={connected} account={connected ? accountRef.current : ""}
+          onClose={() => openPlaylistDialog()}
+          onNew={() => openPlaylistDialog("new")}
+          onPage={page => openPlaylistDialog("add", currentLocation.trackId, page)}
+          onSaved={(message, created) => {
+            setNotice(message);
+            if (created) navigateMusic({shelf:"playlist",id:created}, "replace");
+            else {
+              openPlaylistDialog(undefined, undefined, undefined, "replace");
+              if (currentLocation.dialog === "rename") setRouteRetry(value => value + 1);
+            }
+            setListRetry(value => value + 1);
+          }}
+        />
       )}
     </section>
   );
