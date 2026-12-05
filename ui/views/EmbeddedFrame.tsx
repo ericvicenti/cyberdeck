@@ -15,7 +15,9 @@ export function EmbeddedFrame({ app, params, visible }: {
   const current = useRef(params); current.current = params;
   const connect = useRef<(force?: boolean) => void>(() => {});
   const [problem, setProblem] = useState("");
-  const origin = new URL(app.url).origin;
+  const entry = new URL(app.url);
+  const origin = entry.origin;
+  const entryRoute = entry.pathname + entry.search + entry.hash;
   const hash = routeHash("applications", params);
   useEffect(() => {
     if (!visible) return;
@@ -30,7 +32,9 @@ export function EmbeddedFrame({ app, params, visible }: {
       if (location.hash !== nextHash || (!force && nextHash === expectedHash)) return;
       expectedHash = nextHash;
       const requested = current.current.get("route");
-      const route = requested === null ? null : embeddedRoute(requested);
+      // A retained child may still be showing a previous deep link. Opening
+      // its card restores the same registered entry as a fresh open.
+      const route = embeddedRoute(requested ?? entryRoute);
       invalid = requested !== null && route === null;
       acknowledged = false;
       clearTimeout(timer);
@@ -71,7 +75,7 @@ export function EmbeddedFrame({ app, params, visible }: {
     window.addEventListener("message", receive);
     send();
     return () => { clearTimeout(timer); window.removeEventListener("message", receive); connect.current = () => {}; release(); };
-  }, [app.name, origin, visible]);
+  }, [app.name, origin, entryRoute, visible]);
   useEffect(() => { if (visible) connect.current(); }, [hash, visible]);
   return <section className="flex h-full flex-col" aria-label={app.name}>
     <div className="flex shrink-0 items-center gap-4 border-b border-zinc-800 px-4 py-2 text-sm">

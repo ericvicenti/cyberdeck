@@ -16,6 +16,14 @@ const primaryFilters = new Map<string, string[]>([
   ["projects", ["p", "q"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q"]],
 ]);
 
+/** Each expanded queue card has a stable id. A copied link may open several cards. */
+export function decisionParams(items: string[], adding: boolean) {
+  const params = new URLSearchParams();
+  for (const id of [...new Set(items.filter(Boolean))].sort()) params.append("item", id);
+  if (adding) params.set("panel", "add");
+  return params;
+}
+
 export function readRoute(hash = location.hash): Route {
   const h = hash.replace(/^#\/?/, ""), separator = h.indexOf("?");
   let view = (separator < 0 ? h : h.slice(0, separator)).replace(/\/$/, "") || "fleet";
@@ -40,6 +48,7 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "decisions") return { view, params: decisionParams(params.getAll("item"), params.get("panel") === "add") };
   if (view === "cloud") {
     const first = new URLSearchParams(params);
     for (const key of [...params.keys()]) params.delete(key);

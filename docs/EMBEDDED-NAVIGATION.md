@@ -45,7 +45,9 @@ or a router's independent history writer can still create extra iframe entries.
 
 Cyberdeck stores the route in `#/applications?app=<id>&route=<encoded-route>`. The
 initial child document always loads from the configured app URL, then restores the
-route through the adapter. Default/canonical routes replace the outer entry; explicit
+route through the adapter. Opening an app card asks the child to render the
+registered entry path, query and fragment even when its iframe is already open.
+Register a URL that the child router can render. Default/canonical routes replace the outer entry; explicit
 child navigation pushes once. Child history is replaced while embedded. Requests
 carry an activation channel and request number, so late acknowledgements cannot win
 over Back/Forward, a different application or a hidden view. Async renderers must

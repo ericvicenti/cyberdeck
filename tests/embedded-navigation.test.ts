@@ -5,6 +5,7 @@ import { chromium, type Browser, type Page } from "playwright";
 const ui = process.env.CYBERDECK_TEST_UI || join(import.meta.dir, "../dist/ui");
 let parentOrigin = "";
 let fixtureName = "Fixture";
+let fixtureEntry = "library";
 const errors: string[] = [];
 const child = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
   const url = new URL(request.url);
@@ -34,7 +35,7 @@ const child = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
 const parent = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
   const path = new URL(request.url).pathname;
   if (path === "/api/applications") return Response.json({ applications: [
-    { id: "fixture", name: fixtureName, url: `${child.url}library`, description: "Fixture" },
+    { id: "fixture", name: fixtureName, url: `${child.url}${fixtureEntry}`, description: "Fixture" },
     { id: "plain", name: "Plain", url: `${child.url}plain`, description: "Plain" },
   ] });
   if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "local", name: "Local" }, nodes: [] });
@@ -54,7 +55,7 @@ async function settled(value: string, title = "Library") {
   expect(await page.title()).toBe(`${title} · Fixture · Cyberdeck`);
 }
 beforeAll(async () => { browser = await chromium.launch(); });
-beforeEach(async () => { fixtureName = "Fixture"; await page?.close(); page = await browser.newPage(); page.on("pageerror", e => errors.push(e.message)); });
+beforeEach(async () => { fixtureName = "Fixture"; fixtureEntry = "library"; await page?.close(); page = await browser.newPage(); page.on("pageerror", e => errors.push(e.message)); });
 afterAll(async () => { await browser?.close(); parent.stop(true); child.stop(true); });
 
 test("generic child direct links, canonical defaults, reload and new tabs", async () => {
@@ -239,4 +240,26 @@ test("Reload invalidates messages queued by the previous child document", async 
     dispatchEvent(new MessageEvent('message',{origin,source,data:{...message,type:'embedded:navigation',route:'/detail',title:'Stale'}}));
   },{message,origin:child.url.origin});
   await settled('/library');expect(await route()).toBe('/library');
+});
+
+test("opening the app card after a deep link restores its registered entry in the same frame", async () => {
+  fixtureEntry = "library?tab=featured#today";
+  const entry = "/" + fixtureEntry;
+  await page.goto(url("/detail?id=old"));
+  await settled("/detail?id=old", "Detail");
+  const documentId = await frame().evaluate(() => (window as any).identity);
+  await page.getByRole("button", {name: "← Applications"}).click();
+  const length = await page.evaluate(() => history.length);
+  await page.getByRole("button", {name: /Open Fixture/}).click();
+  await settled(entry);
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.goBack();
+  await page.getByRole("heading", {name: "Applications", exact: true}).waitFor();
+  await page.goBack();
+  await settled("/detail?id=old", "Detail");
+  await page.goForward();
+  await page.goForward();
+  await settled(entry);
+  expect(await frame().evaluate(() => (window as any).identity)).toBe(documentId);
+  await page.reload(); await settled(entry);
 });

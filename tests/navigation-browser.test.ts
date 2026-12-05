@@ -19,6 +19,10 @@ let holdTerm=false, termUnavailable=false;
 const termWaiters=new Set<()=>void>();
 const browserConnections: string[] = [];
 const deferred = new Map<string, () => void>();
+const decisionItems = ["alpha", "beta"].map(id => ({
+  id, title: `Decision ${id}`, kind: "question", created: "2026-12-01", source: "deck",
+  detail: `Context for ${id}. `.repeat(35),
+}));
 const projects = ["alpha", "beta"].map(slug => ({ slug, name: slug === "alpha" ? "Alpha project" : "Beta project", status: "active", depth: 0, parent: null, repos: [], hosts: ["Test"], links: [], body: `# ${slug}`, file: `projects/${slug}/index.md` }));
 const runs = ["run-a", "run-b"].map(id => ({ id, task: id === "run-a" ? "T-1" : "T-2", title: id, host: "Test", startedAt: "2026-10-12T00:00:00Z", finishedAt: "2026-10-12T00:01:00Z", status: "done", step: "done", verdict: "pass", dir: `/runs/${id}` }));
 const overview = { fleetDir: "/home/test/Code/Deck", status: { host: "Test", time: "", hosts: [{name:"Test",roles:[],kind:"laptop",os:"macos",online:true,cyberdeck:null}], repo: { branch: "test", dirty: 0 }, handoffOpen: 0, sessionsIndexed: 0 }, projects, todo: { sections: [] }, handoff: [{file:"handoff/test-cx.md",host:"Test",agent:"cx",text:"test notes"}], collab: { tasks: [], runs, auto: false }, services: { probedAt: null, rows: [] } };
@@ -51,6 +55,7 @@ const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"1
       if (u.searchParams.get("q") === "slow") await new Promise<void>(r => deferred.set("slow", r));
       return Response.json(u.searchParams.get("q") ? [{host:"Test",tool:"cx",id:"test-session",title:u.searchParams.get("q"),cwd:"/home/test",updated:"2026-10-12",started:"2026-10-12",file:""}] : []);
     }
+    if (path === "/api/decisions") return Response.json({ items: decisionItems, errors: {} });
     if (path === "/api/repos") return Response.json([]);
     if (path === "/api/data") return Response.json({dirs:[{id:1,root:"/home/test",path:"/home/test/media",name:"media",kind:"data",size_bytes:1,cache_bytes:0,mtime:1},{id:2,root:"/other",path:"/other/cache",name:"cache",kind:"cache",size_bytes:1,cache_bytes:0,mtime:1}]});
     if (path === "/api/disks") return original.includes("peer-b") ? Response.json({error:"disk probe failed"},{status:503}) : Response.json({at:Date.now(),disks:[{filesystem:"tank/iris",mount:"/mnt/Iris ambience",totalBytes:100 * 1024 ** 3,usedBytes:40 * 1024 ** 3,freeBytes:60 * 1024 ** 3,percent:40,paths:["/mnt/Iris ambience"]}]});
@@ -1202,4 +1207,101 @@ test("Cloud preserves unknown and offline node links and never reads a conversat
   await go("cloud?provider=missing&conversation=private");await title("Archive provider not found · Cloud · Cyberdeck");
   expect(requests.slice(seen).some(p => p.endsWith("/conversations/private"))).toBe(false);
   expect(mutations.filter(p => p.includes("/cloud/"))).toEqual([]);
+});
+
+test("Decisions item links restore expanded cards, private drafts stay out of shared links", async () => {
+  const before = mutations.length;
+  await go("decisions");
+  await title("Decisions · Cyberdeck");
+  const alpha = page.getByTestId("decision-alpha"), beta = page.getByTestId("decision-beta");
+  const length = await page.evaluate(() => history.length);
+  await alpha.getByRole("link", {name: "More"}).click();
+  await title("Decision alpha · Decisions · Cyberdeck");
+  const single = page.url();
+  expect(await hash()).toBe("#/decisions?item=alpha");
+  await alpha.getByTestId("decision-response").fill("fixture draft");
+  await beta.getByRole("link", {name: "More"}).click();
+  await title("2 selected · Decisions · Cyberdeck");
+  expect(await hash()).toBe("#/decisions?item=alpha&item=beta");
+  const shared = page.url();
+  const fresh = await browser.newPage();
+  try {
+    await fresh.goto(shared);
+    await fresh.waitForFunction(() => document.title === "2 selected · Decisions · Cyberdeck");
+    expect(await fresh.getByRole("link", {name:"Less", exact:true}).count()).toBe(2);
+    expect(await fresh.getByTestId("decision-alpha").getByTestId("decision-response").inputValue()).toBe("");
+  } finally { await fresh.close(); }
+  await page.goBack(); await title("Decision alpha · Decisions · Cyberdeck");
+  expect(page.url()).toBe(single);
+  expect(await alpha.getByTestId("decision-response").inputValue()).toBe("fixture draft");
+  await page.goForward(); await title("2 selected · Decisions · Cyberdeck");
+  await page.reload(); await title("2 selected · Decisions · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(length + 2);
+  await beta.getByRole("link", {name:"Decision beta"}).click();
+  await title("Decision beta · Decisions · Cyberdeck");
+  expect(await hash()).toBe("#/decisions?item=beta");
+  expect(mutations.length).toBe(before);
+});
+
+test("Decisions Add and duplicate parameters restore canonical history without submitting", async () => {
+  const before = mutations.length;
+  await go("decisions?item=beta&item=alpha&item=beta&item=&panel=unused&node=unused");
+  await title("2 selected · Decisions · Cyberdeck");
+  expect(await hash()).toBe("#/decisions?item=alpha&item=beta");
+  const length = await page.evaluate(() => history.length);
+  await page.getByTestId("decisions-add-toggle").click();
+  await title("Add decision · 2 selected · Decisions · Cyberdeck");
+  await page.getByTestId("decisions-add-title").fill("unsubmitted fixture");
+  expect(await hash()).toBe("#/decisions?item=alpha&item=beta&panel=add");
+  await page.goBack(); await title("2 selected · Decisions · Cyberdeck");
+  expect(await page.getByTestId("decisions-add").count()).toBe(0);
+  await page.goForward(); await title("Add decision · 2 selected · Decisions · Cyberdeck");
+  await page.reload(); await page.getByTestId("decisions-add").waitFor();
+  expect(await page.getByTestId("decisions-add-title").inputValue()).toBe("");
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.getByTestId("nav-controls").click(); await title("Controls · Cyberdeck");
+  expect(mutations.length).toBe(before);
+});
+
+test("Decisions missing items, partial PR reads, invalid responses and retry keep the selected link", async () => {
+  let payload: unknown = {items: [], errors: {prs: "fixture offline"}};
+  await page.route("**/api/decisions", route => route.fulfill({ json: payload }));
+  await go("decisions?item=pr-fixture");
+  await title("Review unavailable · Decisions · Cyberdeck");
+  const shared = page.url(), length = await page.evaluate(() => history.length);
+  payload = {items: [], errors: {}};
+  await page.getByRole("button", {name:"Retry"}).click();
+  await title("Decision not found · Decisions · Cyberdeck");
+  payload = {items: {}};
+  await page.getByRole("button", {name:"Retry"}).click();
+  await title("Queue unavailable · Decisions · Cyberdeck");
+  await page.getByRole("alert").filter({hasText:"Invalid queue response"}).waitFor();
+  payload = {items: [{...decisionItems[0], id: "pr-fixture"}], errors:{}};
+  await page.getByRole("button", {name:"Retry"}).click();
+  await title("Decision alpha · Decisions · Cyberdeck");
+  expect(page.url()).toBe(shared);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+});
+
+test("Decisions late reads cannot rename another view or lock it after leaving", async () => {
+  let resolve!: () => void;
+  const gate = new Promise<void>(r => { resolve = r; });
+  let started!: () => void;
+  const requested = new Promise<void>(r => { started = r; });
+  await page.route("**/api/decisions", async route => {
+    started(); await gate;
+    await route.fulfill({status:401, json:{error:"Signed out"}}).catch(() => {});
+  });
+  try {
+    await go("decisions?item=alpha");
+    await requested;
+    await title("Loading decision · Decisions · Cyberdeck");
+    await page.getByTestId("nav-controls").click(); await title("Controls · Cyberdeck");
+    resolve(); await settle();
+    expect(await page.title()).toBe("Controls · Cyberdeck");
+    await page.goBack();
+    await title("Locked · Cyberdeck");
+    expect(await hash()).toBe("#/decisions?item=alpha");
+    expect(await page.getByTestId("decision-alpha").count()).toBe(0);
+  } finally { resolve(); }
 });
