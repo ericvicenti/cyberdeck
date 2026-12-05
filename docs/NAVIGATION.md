@@ -1331,7 +1331,10 @@ The opener keeps its rotation and history.
 The original viewer gets an in-memory PDF object URL scoped to the document.
 Lock or unmount revokes it. The browser owns printing, forms, annotations and
 subsequent changes inside its native controls. The shared route describes the
-initial page and zoom. Those opaque native interactions remain a coverage limit.
+initial page and zoom. In Chromium 151, a fresh fixture opened at page 2 and
+125%. Changing the native toolbar to page 3 and 150% left the parent URL
+unchanged. Reload reopened page 2. Use the managed preview to share subsequent
+page or zoom changes. Native form and annotation state remains unverified.
 Repeat with `bun test tests/pdf-navigation.test.ts --timeout 30000`.
 
 ### Commander training inspectors
