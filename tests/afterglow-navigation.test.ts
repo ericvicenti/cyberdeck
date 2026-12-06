@@ -319,3 +319,48 @@ test("missing, invalid and legacy Afterglow routes replace to canonical state wi
   await afterglow().getByRole("heading",{name:"Series",exact:true}).waitFor();expect(await currentRoute()).toBe("series");
   await page.reload();await afterglow().getByRole("heading",{name:"Series",exact:true}).waitFor();expect(await currentRoute()).toBe("series");
 });
+
+test("rapid child selections keep their own history while parent restoration is delayed", async () => {
+  await page.goto(outerUrl(nestedRoute));
+  await page.waitForFunction(() => document.title.startsWith("Example Show"));
+  const frame = page.frames().find(candidate => candidate.url().startsWith(child.url.href))!;
+  await frame.evaluate(() => {
+    (window as any).sessionMarker = "same player";
+    (window as any).holdParentRoute = true;
+  });
+  const initialLength = await page.evaluate(() => history.length);
+  await afterglow().getByRole("button", { name: "Series" }).click();
+  await page.waitForURL(outerUrl("series"));
+  await afterglow().getByRole("button", { name: "Open player" }).click();
+  const player = "watch/42/3?playlist=evening&entry=episode-2";
+  await page.waitForURL(outerUrl(player), { timeout: 5000 });
+  expect(await page.title()).toBe("Playing Episode 2 · Afterglow · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(initialLength + 2);
+  await frame.evaluate(() => { (window as any).holdParentRoute = false; });
+  await page.goBack();
+  await afterglow().getByRole("heading", { name: "Series", exact: true }).waitFor();
+  await page.goBack();
+  await afterglow().getByRole("heading", { name: "Example Show · Season 2 · Episode 2" }).waitFor();
+  await page.goForward();
+  await page.goForward();
+  await afterglow().getByRole("heading", { name: "Playing Episode 2" }).waitFor();
+  expect(await frame.evaluate(() => (window as any).sessionMarker)).toBe("same player");
+});
+
+test("Afterglow links with spaces and Unicode restore the browser-encoded child route", async () => {
+  const raw = "search/Amélie & friends?genre=Comédie?yes";
+  const encoded = new URL("#" + raw, child.url).hash.slice(1);
+  await page.goto(outerUrl(raw));
+  await page.waitForURL(outerUrl(encoded), { timeout: 5000 });
+  const length = await page.evaluate(() => history.length);
+  const rendered = afterglow().getByText(encoded, { exact: true });
+  await rendered.waitFor();
+  await afterglow().getByRole("button", { name: "Series" }).click();
+  await page.waitForURL(outerUrl("series"));
+  await page.goBack();
+  await rendered.waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.reload();
+  await rendered.waitFor();
+  expect(page.url()).toBe(outerUrl(encoded));
+});

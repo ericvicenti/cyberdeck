@@ -13,7 +13,7 @@ export const VIEW_NAMES: Record<string, string> = {
 
 const primaryFilters = new Map<string, string[]>([
   ["controls", []], ["fleet", ["networkFrom", "networkTo"]],
-  ["projects", ["p", "q"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q"]],
+  ["projects", ["p", "q"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q", "page"]],
 ]);
 
 /** Each expanded queue card has a stable id. A copied link may open several cards. */
@@ -37,6 +37,12 @@ export function readRoute(hash = location.hash): Route {
   }
   if (view === "applications" && params.get("app") === "steam") {
     params.set("app", "vimm"); params.set("tab", "steam");
+  }
+  if (view === "data" && params.has("page")) {
+    const value = params.get("page")!;
+    const page = Number(value);
+    if (/^\d+$/.test(value) && Number.isSafeInteger(page) && page > 1) params.set("page", String(page));
+    else params.delete("page");
   }
   // These views have a closed set of singleton filters. Preserve the first
   // value that their controls actually display, including Data's local alias.

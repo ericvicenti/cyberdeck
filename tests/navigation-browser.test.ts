@@ -1305,3 +1305,67 @@ test("Decisions late reads cannot rename another view or lock it after leaving",
     expect(await page.getByTestId("decision-alpha").count()).toBe(0);
   } finally { resolve(); }
 });
+
+test("Data directory pages restore rows, filters and stable ties across new tabs and history", async () => {
+  const dirs = Array.from({ length: 205 }, (_, i) => {
+    const name = "Directory " + String(i + 1).padStart(3, "0");
+    return { name, root: "/large", path: "/large/" + name, size_bytes: 4096, cache_bytes: 0, mtime: 1, kind: "data" };
+  });
+  const serveDirectories = (tab: Page) => tab.route("**/api/nodes/peer-a/proxy/data", route => route.fulfill({ json: { dirs: [...dirs].reverse() } }));
+  await serveDirectories(page);
+  await go("data?node=peer-a&root=%2Flarge&q=repo");
+  const table = page.getByTestId("data-table");
+  await table.getByText("Directory 001", { exact: true }).waitFor({ timeout: 5000 });
+  const first = page.url(), length = await page.evaluate(() => history.length);
+  const next = page.getByRole("link", { name: "Next page" });
+  await next.click();
+  await title("Page 2 · repo · /large · Data · Peer A · Cyberdeck");
+  await table.getByText("Directory 101", { exact: true }).waitFor();
+  expect(await table.locator("tbody tr").count()).toBe(100);
+  await next.click();
+  const last = page.url();
+  await title("Page 3 · repo · /large · Data · Peer A · Cyberdeck");
+  await table.getByText("Directory 205", { exact: true }).waitFor();
+  expect(await table.locator("tbody tr").count()).toBe(5);
+  expect(await page.evaluate(() => history.length)).toBe(length + 2);
+  await page.reload();
+  await table.getByText("Directory 201", { exact: true }).waitFor();
+  const fresh = await browser.newPage();
+  await serveDirectories(fresh);
+  try {
+    await fresh.goto(last);
+    await fresh.getByTestId("data-table").getByText("Directory 205", { exact: true }).waitFor();
+    expect(await fresh.getByTestId("repo-filter").inputValue()).toBe("repo");
+  } finally { await fresh.close(); }
+  await page.goBack();
+  await table.getByText("Directory 101", { exact: true }).waitFor();
+  await page.goBack();
+  expect(page.url()).toBe(first);
+  await page.goForward();
+  await page.getByRole("button", { name: "all", exact: true }).click();
+  expect(new URL(page.url()).hash).toBe("#/data?node=peer-a&q=repo");
+  await page.goBack();
+  await page.getByTestId("data-node").selectOption("peer-b");
+  expect(new URL(page.url()).hash).toBe("#/data?node=peer-b&q=repo&root=%2Flarge");
+});
+
+test("Data directory page errors keep the requested URL through retry and recovery", async () => {
+  let denied = true;
+  await page.route("**/api/nodes/peer-a/proxy/data", route => denied
+    ? route.fulfill({ status: 403, json: { error: "Denied" } }) : route.fulfill({ json: { dirs: [] } }));
+  await go("data?node=peer-a&page=3&page=2&extra=remove");
+  await title("Access denied · Data · Peer A · Cyberdeck");
+  expect(new URL(page.url()).hash).toBe("#/data?node=peer-a&page=3");
+  const length = await page.evaluate(() => history.length);
+  denied = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await title("Page 3 not found · Data · Peer A · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  await page.getByRole("link", { name: "First page" }).click();
+  await title("Data · Peer A · Cyberdeck");
+  await page.goBack();
+  await title("Page 3 not found · Data · Peer A · Cyberdeck");
+  await go("data?node=peer-a&page=9007199254740992");
+  await title("Data · Peer A · Cyberdeck");
+  expect(new URL(page.url()).hash).toBe("#/data?node=peer-a");
+});

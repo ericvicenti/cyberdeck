@@ -1,4 +1,4 @@
-import { updateParams, useRouteTitle } from "../lib/navigation";
+import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { apiOn, wsUrl, fmtAgo, navigate } from "../lib/api";
 import { useFleet, useFleetQuery } from "../lib/fleet";
@@ -84,6 +84,8 @@ function StatCard(props: { label: string; value: string; tone?: "red" | "amber" 
 
 /** `?node=` filter: absent = every machine, `self` = this machine, else a paired node id. */
 const SELF = "self";
+const PAGE_SIZE = 100;
+const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const filterOf = (params: URLSearchParams): string | null => { const n = params.get("node"); return n == null || n === "" ? null : n === SELF ? "" : n; };
 
 /** Repos and data directories on every machine, each row tagged with its machine, with a
@@ -99,7 +101,14 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
   const reposQ = useFleetQuery<Repo[]>("/api/repos", { intervalMs: 30_000, only, onLocked, validate: validRepos });
   const dataQ = useFleetQuery<{ dirs: DataDir[] }>("/api/data", { intervalMs: 30_000, only, onLocked, validate: validDirs });
   const dataRoot = params.get("root") ?? "", filter = params.get("q") ?? "";
-  const setDataRoot = (root: string) => updateParams({ root });
+  const page = Number(params.get("page") || 1);
+  function pageLink(number: number) {
+    const next = new URLSearchParams(params);
+    if (number === 1) next.delete("page");
+    else next.set("page", String(number));
+    return routeHash("data", next);
+  }
+  const setDataRoot = (root: string) => updateParams({ root, page: null });
   const setFilter = (q: string) => updateParams({ q }, "edit");
   const [scanProgress, setScanProgress] = useState<{ done: number; total: number } | null>(null);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
@@ -140,24 +149,29 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
   // a root chip is `${node}:${root}` when several machines answer, else the plain path (and `root=<path>` links match any machine)
   const rootKey = (d: { node: string; root: string }) => (machines > 1 ? `${d.node}:${d.root}` : d.root);
   const roots = useMemo(() => [...new Set(dataDirs.map((d) => `${d.node}:${d.root}`))].map((k) => { const i = k.indexOf(":"); const node = k.slice(0, i); const root = k.slice(i + 1); return { key: rootKey({ node, root }), node, root, nodeName: dataDirs.find((d) => d.node === node)?.nodeName ?? "" }; }), [dataDirs, machines]);
-  const shownDirs = dataDirs.filter((d) => !dataRoot || `${d.node}:${d.root}` === dataRoot || d.root === dataRoot).sort((a, b) => b.size_bytes - a.size_bytes);
+  const shownDirs = dataDirs.filter((d) => !dataRoot || `${d.node}:${d.root}` === dataRoot || d.root === dataRoot).sort((a, b) =>
+    b.size_bytes - a.size_bytes || compareText(a.node, b.node) || compareText(a.path, b.path));
+  const pageCount = Math.max(1, Math.ceil(shownDirs.length / PAGE_SIZE));
+  const pageOutside = page > pageCount;
   const scanTargets = statusQ.targets.filter((t) => t.online && (only == null || t.id === only));
 
   const separator = dataRoot.indexOf(":/");
   const rootOwner = separator < 0 || dataRoot.startsWith("/") ? undefined : dataRoot.slice(0, separator);
   const rootRows = dataQ.results.filter(row => rootOwner === undefined || row.node.id === rootOwner);
   const selectedReads = only === null ? [] : [...statusQ.results, ...reposQ.results, ...dataQ.results];
-  const failed = selectedReads.find(row => row.error) || (dataRoot && !shownDirs.length ? rootRows.find(row => row.error) : undefined);
+  const failed = selectedReads.find(row => row.error) || ((dataRoot && !shownDirs.length || pageOutside) ? rootRows.find(row => row.error) : undefined);
   const rootPending = !!dataRoot && !shownDirs.length && (!discovery.fleet && only !== "" || rootRows.some(row => row.loading));
   const rootAbsent = !!dataRoot && !shownDirs.length && !rootPending;
-  const issue = machineIssue || (dataRoot && !discovery.fleet && discovery.error && only !== "" ? "Machine list unavailable" : undefined) || (failed ? failed.status === 403 ? "Access denied" : "Data unavailable" :
-    rootPending ? "Loading location" : rootAbsent ? "Location not found" : undefined);
+  const pagePending = pageOutside && (rootRows.some(row => row.loading && !row.data) || !discovery.fleet && only !== "");
+  const issue = machineIssue || ((dataRoot || pageOutside) && !discovery.fleet && discovery.error && only !== "" ? "Machine list unavailable" : undefined) || (failed ? failed.status === 403 ? "Access denied" : "Data unavailable" :
+    rootPending ? "Loading location" : rootAbsent ? "Location not found" : pagePending ? "Loading directory page" : pageOutside ? `Page ${page} not found` : undefined);
   const suffix = only !== null ? " · " + (machine?.name || only || "this machine") : "";
   useRouteTitle(issue ? `${issue}${issue === "Data unavailable" ? "" : " · Data"}${suffix}`
-    : dataRoot ? `${filter ? filter + " · " : ""}${dataRoot} · Data${suffix}` : undefined);
+    : dataRoot || page > 1 ? [page > 1 && `Page ${page}`, filter, dataRoot, "Data"].filter(Boolean).join(" · ") + suffix : undefined);
   const retry = () => { void discovery.refresh(); statusQ.refresh(); reposQ.refresh(); dataQ.refresh(); };
   const changeMachine = (value: string) => updateParams({
     node: value === "*" ? null : value,
+    page: null,
     root: rootOwner === undefined ? dataRoot || null : null,
   });
   return (
@@ -199,6 +213,7 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
       {issue && <div role={issue.startsWith("Loading") ? "status" : "alert"} className="my-4 space-x-3 text-sm text-amber-300">
         <span>{issue}{machineIssue ? " · " + (machine?.name || only) : dataRoot ? " · " + dataRoot : ""}</span>
         {!issue.startsWith("Loading") && <button className="underline" onClick={retry}>Retry</button>}
+        {pageOutside && <a className="inline-flex min-h-11 items-center underline" href={pageLink(1)}>First page</a>}
         {rootAbsent && !machineIssue && <button className="underline" onClick={() => setDataRoot("")}>Clear location</button>}
       </div>}
       <section className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6 sm:gap-3">
@@ -245,7 +260,7 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
             </thead>
             <tbody className="divide-y divide-zinc-800/70">
               {shownDirs
-                .slice(0, 100)
+                .slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
                 .map((d) => (
                   <tr
                     key={`${d.node}:${d.path}`}
@@ -277,8 +292,12 @@ export function Data({ params, onLocked }: { params: URLSearchParams; onLocked: 
             </tbody>
           </table>
         </div>
-        {shownDirs.length > 100 && (
-          <p className="mt-2 text-[11px] text-zinc-600">Showing the 100 largest items. Filter by location to narrow down.</p>
+        {pageCount > 1 && !pageOutside && (
+          <nav aria-label="Directory pages" className="mt-2 flex flex-wrap items-center gap-x-4 text-xs text-zinc-400">
+            <span>Page {page} of {pageCount}</span>
+            {page > 1 && <a className="inline-flex min-h-11 items-center text-cyan-300" href={pageLink(page - 1)}>Previous page</a>}
+            {page < pageCount && <a className="inline-flex min-h-11 items-center text-cyan-300" href={pageLink(page + 1)}>Next page</a>}
+          </nav>
         )}
       </section>
 

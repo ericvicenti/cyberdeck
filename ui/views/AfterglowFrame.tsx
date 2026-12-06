@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { navigate } from "../lib/api";
 import { claimRouteTitle, routeHash, readRoute, writeRoute } from "../lib/navigation";
 import { musicHash } from "../lib/spotify-navigation";
 
@@ -21,7 +20,11 @@ const DEFAULT_ROUTE = "discover";
 
 function cleanRoute(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 4096 || /[\u0000-\u001f]/.test(value)) return null;
-  return value.replace(/^#\/?/, "") || DEFAULT_ROUTE;
+  // location.hash percent-encodes spaces and non-ASCII text in the child.
+  // Compare that same representation when waiting for a route acknowledgement.
+  const fragment = new URL("about:blank");
+  fragment.hash = value.replace(/^#\/?/, "") || DEFAULT_ROUTE;
+  return fragment.hash.length <= 4096 ? fragment.hash.slice(1) : null;
 }
 
 function cleanTitle(value: unknown): string | null {
@@ -51,6 +54,7 @@ export function AfterglowFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const pendingRoute = useRef<string | null>(null);
+  const childHash = useRef<string | null>(null);
   const currentParams = useRef(params);
   currentParams.current = params;
 
@@ -104,10 +108,11 @@ export function AfterglowFrame({
         next.set("route", incoming);
         const hash = applicationHash(next);
         if (location.hash !== hash) {
-          history[data.mode === "replace" ? "replaceState" : "pushState"](null, "", hash);
+          // The child has already applied this route. Echoing it back could
+          // overwrite a second selection while the first acknowledgement travels.
+          childHash.current = hash;
           currentParams.current = next;
-          // History state methods do not emit hashchange themselves.
-          window.dispatchEvent(new HashChangeEvent("hashchange"));
+          writeRoute("applications", next, data.mode === "replace" ? "replace" : "push");
         }
       }
 
@@ -135,7 +140,11 @@ export function AfterglowFrame({
     canonical.set("route", route);
     writeRoute("applications", canonical, "replace");
   }, [hash, route, visible]);
-  useEffect(sendRoute, [hash, sendRoute]);
+  useEffect(() => {
+    const fromChild = childHash.current === hash;
+    childHash.current = null;
+    if (!fromChild) sendRoute();
+  }, [hash, sendRoute]);
 
   return (
     <section className="flex h-full flex-col" aria-label={name}>
