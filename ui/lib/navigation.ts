@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { editorMedia } from "./editor-file";
 
 /** The fragment is the view's source of truth, including which paired node a machine-bound
  * view uses (`node`). Missing node means the serving machine, never a preference from another
@@ -76,6 +77,23 @@ export function readRoute(hash = location.hash): Route {
       params.set("panel", "new");
       params.set("target", target || node || "self");
     }
+  }
+  if (view === "edit") {
+    const path = params.get("path") || "";
+    const media = editorMedia(path);
+    const finding = !!path && !media && params.get("panel") === "find";
+    const allowed = new Set(["path", "node", ...(media === "pdf" ? ["original", "page", "zoom", "rotate"] :
+      finding ? ["panel", "q", "case", "regex", "word", "match"] : [])]);
+    for (const key of new Set(params.keys())) {
+      const first = params.get(key);
+      if (allowed.has(key) && first) params.set(key, first);
+      else params.delete(key);
+    }
+    if (params.get("node") === "self") params.delete("node");
+    for (const flag of ["case", "regex", "word"]) if (params.get(flag) !== "1") params.delete(flag);
+    const match = params.get("match");
+    if (match && params.has("q") && /^\d+$/.test(match) && Number.isSafeInteger(Number(match))) params.set("match", String(Number(match)));
+    else params.delete("match");
   }
   if (view === "files") canonicalizeFileParams(params);
   if (view === "remote" || view === "desktop") {

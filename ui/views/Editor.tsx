@@ -1,5 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useRouteTitle, nodeName } from "../lib/navigation";
+import { editorMedia } from "../lib/editor-file";
+import { applyEditorFind, publishEditorFind } from "../lib/editor-find";
+import { readRoute, routeHash, useRouteTitle, nodeName } from "../lib/navigation";
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -7,7 +9,7 @@ import { bracketMatching, indentOnInput, syntaxHighlighting, defaultHighlightSty
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { languages } from "@codemirror/language-data";
-import { api, post as postToNode, rawUrl as rawNodeUrl, nodePath, navigate, fmtBytes, ApiError } from "../lib/api";
+import { api, post as postToNode, rawUrl as rawNodeUrl, readPrivateNode, nodePath, navigate, fmtBytes, ApiError } from "../lib/api";
 import { SkipBackIcon, SkipFwdIcon, RepeatIcon, ShuffleIcon } from "../lib/icons";
 import videojs from "video.js";
 import "video.js/dist/video-js.css";
@@ -41,15 +43,6 @@ export function EditorWorkspace({ params, visible, onLocked }: {
     </div>;
   })}</>;
 }
-
-const MEDIA_EXT: Record<string, "image" | "video" | "audio" | "pdf"> = {
-  png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image", ico: "image", avif: "image",
-  // non-native containers (mkv, avi, ...) play via the HLS transcoder
-  mp4: "video", webm: "video", mov: "video", m4v: "video", mkv: "video", avi: "video",
-  flv: "video", wmv: "video", mpg: "video", mpeg: "video", mts: "video", m2ts: "video",
-  mp3: "audio", wav: "audio", m4a: "audio", flac: "audio", ogg: "audio", aiff: "audio", opus: "audio",
-  pdf: "pdf",
-};
 
 // ---------- video.js player (direct or HLS-transcoded) ----------
 
@@ -162,7 +155,7 @@ function MediaPlayer({ path, kind, node, visible, client, onError }: { path: str
       .then((res) =>
         setPlaylist(
           res.entries
-            .filter((e) => e.type === "file" && ["audio", "video"].includes(MEDIA_EXT[e.name.toLowerCase().split(".").pop() ?? ""] ?? ""))
+            .filter((e) => e.type === "file" && ["audio", "video"].includes(editorMedia(e.name) ?? ""))
             .map((e) => e.name)
             .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
         )
@@ -261,11 +254,12 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
   const name = path.split("/").pop() ?? "";
   const dir = path.slice(0, path.lastIndexOf("/")) || "~";
   const ext = name.toLowerCase().split(".").pop() ?? "";
-  const media = MEDIA_EXT[ext];
+  const media = editorMedia(path);
 
   const [state, setState] = useState<"loading" | "text" | "binary" | "error">("loading");
   const [error, setError] = useState("");
   const [loadedPath, setLoadedPath] = useState("");
+  const [readStatus, setReadStatus] = useState<number>();
   const currentPath = useRef(path);
   currentPath.current = path;
   const [dirty, setDirty] = useState(false);
@@ -276,11 +270,40 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const langCompartment = useRef(new Compartment());
+  const applyingFind = useRef(false);
+  const [readyView, setReadyView] = useState<EditorView | null>(null);
+  const [findProblem, setFindProblem] = useState("");
+  const appliedMatch = useRef<{ view: EditorView; from: number; to: number } | null>(null);
+  const hash = routeHash("edit", params);
+  const finding = params.get("panel") === "find";
+
+  useEffect(() => {
+    if (!readyView || !visible || location.hash !== hash || view.current !== readyView) return;
+    applyingFind.current = true;
+    try {
+      const previous = appliedMatch.current;
+      const selection = readyView.state.selection.main;
+      if (finding && !params.has("match") && previous?.view === readyView &&
+          selection.from === previous.from && selection.to === previous.to && !selection.empty)
+        readyView.dispatch({ selection: { anchor: selection.from } });
+      const problem = applyEditorFind(readyView, params);
+      setFindProblem(problem);
+      appliedMatch.current = params.has("match") && !problem ? { view: readyView,
+        from: readyView.state.selection.main.from, to: readyView.state.selection.main.to } : null;
+    } finally { applyingFind.current = false; }
+  }, [readyView, visible, hash]);
 
   useEffect(() => { if (visible) view.current?.requestMeasure(); }, [visible]);
 
+  useEffect(() => {
+    if (visible && readStatus === 401 && location.hash === hash) lock.current();
+  }, [visible, readStatus, hash]);
+
   const errorTitle = !path ? "Choose a file · Editor" : loadedPath === path && state === "error" ? `${path} unavailable · Editor` : undefined;
-  useRouteTitle(visible && errorTitle ? `${errorTitle}${node ? ` · ${nodeName(node)}` : ""}` : undefined);
+  const findTitle = finding && (state === "binary" ? "Find unavailable for binary file" :
+    findProblem || (params.get("q") ? `Find “${params.get("q")}”` : "Find in file"));
+  const label = errorTitle || (findTitle && `${findTitle} · ${path} · Editor`);
+  useRouteTitle(visible && label ? `${label}${node ? ` · ${nodeName(node)}` : ""}` : undefined);
   const save = useCallback(async () => {
     const editor = view.current;
     if (!editor || currentPath.current !== path || savingRef.current) return;
@@ -302,16 +325,18 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
   }, [path]);
 
   useEffect(() => {
-    setState("loading"); setError(""); setLoadedPath(""); setDirty(false); setSavedAt(null); setSaving(false);
+    setReadStatus(undefined); setState("loading"); setError(""); setLoadedPath(""); setDirty(false); setSavedAt(null); setSaving(false);
     if (!path) return;
     if (media) {
       setState("text"); // media handled by render below; no editor needed
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     (async () => {
       try {
-        const res = await api<{ content: string; size: number }>(`/api/fs/text?path=${encodeURIComponent(path)}`);
+        const res = await readPrivateNode<{ content: string; size: number }>(node, `/api/fs/text?path=${encodeURIComponent(path)}`, controller.signal);
+        if (!res || typeof res.content !== "string" || !Number.isFinite(res.size)) throw new Error("Invalid text response.");
         if (cancelled) return;
         setLoadedPath(path);
         setSize(res.size);
@@ -344,6 +369,10 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
               ]),
               EditorView.updateListener.of((u) => {
                 if (u.docChanged) setDirty(true);
+                if (applyingFind.current || !active.current) return;
+                const route = readRoute();
+                if (route.view === "edit" && route.params.get("path") === path && (route.params.get("node") || "") === node)
+                  publishEditorFind(u, route.params);
               }),
               EditorView.theme({
                 "&": { height: "100%", fontSize: "13px" },
@@ -352,9 +381,10 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
             ],
           }),
         });
+        setReadyView(view.current);
       } catch (err) {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401 && active.current) return lock.current();
+        if (err instanceof ApiError) setReadStatus(err.status);
         setLoadedPath(path);
         if (err instanceof ApiError && err.status === 415) setState("binary");
         else {
@@ -365,6 +395,7 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
     })();
     return () => {
       cancelled = true;
+      controller.abort();
       view.current?.destroy();
       view.current = null;
     };
@@ -401,6 +432,8 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
               {fmtBytes(size)}
               {savedAt && !dirty ? " · saved" : ""}
             </span>
+            {!finding && <a className="inline-flex min-h-11 items-center px-2 text-xs text-cyan-300"
+              href={routeHash("edit", { path, ...(node ? { node } : {}), panel: "find" })}>Find</a>}
             <a
               href={rawUrl("/api/fs/read", { path, download: "1" })}
               download={name}
@@ -441,6 +474,7 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
           </a>
         </div>
       )}
+      {finding && findProblem && state === "text" && <p role="status" className="px-4 py-2 text-sm text-amber-300">{findProblem}</p>}
       {!media && state === "loading" && <div className="flex flex-1 items-center justify-center text-sm text-zinc-600">Loading…</div>}
       {!media && <div ref={host} data-testid="editor-host" className={`min-h-0 flex-1 overflow-hidden ${state === "text" ? "" : "hidden"}`} />}
     </div>

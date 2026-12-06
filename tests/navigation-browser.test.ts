@@ -1369,3 +1369,126 @@ test("Data directory page errors keep the requested URL through retry and recove
   await title("Data · Peer A · Cyberdeck");
   expect(new URL(page.url()).hash).toBe("#/data?node=peer-a");
 });
+
+test("Editor Find restores a selected match, options and machine from a fresh link", async () => {
+  const params = new URLSearchParams({ path: "/manual.txt", node: "peer-a", panel: "find", q: "manual", match: "0010", case: "1", regex: "1", word: "1", replace: "private draft" });
+  await go("edit?" + params);
+  const find = page.getByRole("textbox", { name: "Find", exact: true });
+  await find.waitFor({ timeout: 5000 });
+  await title("Find “manual” · /manual.txt · Editor · Peer A · Cyberdeck");
+  expect(await find.inputValue()).toBe("manual");
+  expect(await page.locator(".cm-searchMatch-selected").textContent()).toBe("manual");
+  for (const name of ["case", "re", "word"]) expect(await page.locator('.cm-search input[name="' + name + '"]').isChecked()).toBe(true);
+  const link = page.url();
+  expect(link).toContain("match=10");
+  expect(link).not.toContain("private");
+  await page.reload();
+  await page.locator(".cm-searchMatch-selected").waitFor();
+  expect(page.url()).toBe(link);
+  const fresh = await browser.newPage();
+  try {
+    await fresh.goto(link);
+    await fresh.locator(".cm-searchMatch-selected").waitFor();
+    expect(await fresh.locator("input[name=replace]").inputValue()).toBe("");
+  } finally { await fresh.close(); }
+});
+
+test("Editor Find coalesces typing and restores match history without editing or reopening the file", async () => {
+  await page.route("**/api/fs/text?*", route => route.fulfill({ json: { content: "pear pear pear", size: 14 } }));
+  await go("edit?path=%2Fguide.txt&node=self&q=unused");
+  const editor = page.locator(".cm-content:visible");
+  await editor.getByText("pear pear pear").waitFor();
+  expect(new URL(page.url()).hash).toBe("#/edit?path=%2Fguide.txt");
+  await editor.fill("pear pear pear draft");
+  await editor.press("Home");
+  await editor.press("ControlOrMeta+f");
+  const find = page.getByRole("textbox", { name: "Find", exact: true });
+  await find.waitFor();
+  const base = await page.evaluate(() => history.length);
+  await find.pressSequentially("pear");
+  await title("Find “pear” · /guide.txt · Editor · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(base + 1);
+  await find.press("Enter");
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split("?")[1]).get("match") === "0");
+  await find.press("Enter");
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split("?")[1]).get("match") === "5");
+  await page.goBack();
+  await page.waitForFunction(() => new URLSearchParams(location.hash.split("?")[1]).get("match") === "0");
+  await page.goBack();
+  await page.waitForFunction(() => !new URLSearchParams(location.hash.split("?")[1]).has("match") && !document.querySelector(".cm-searchMatch-selected"));
+  await page.goForward();
+  await page.goForward();
+  const replace = page.locator("input[name=replace]");
+  await replace.pressSequentially("private replacement");
+  const address = page.url(), count = await page.evaluate(() => history.length);
+  expect(address).not.toContain("replacement");
+  await page.locator(".cm-search button[name=close]").click();
+  await title("/guide.txt · Editor · Cyberdeck");
+  await page.goBack();
+  await find.waitFor();
+  expect(page.url()).toBe(address);
+  expect(await replace.inputValue()).toBe("private replacement");
+  expect(await editor.textContent()).toBe("pear pear pear draft");
+  expect(await page.getByTestId("save-btn").isEnabled()).toBe(true);
+  expect(await page.evaluate(() => history.length)).toBe(count + 1);
+});
+
+test("Editor Find keeps missing matches and delayed reads bound to their requested document", async () => {
+  await go("edit?node=peer-a&path=%2Fslow.txt&panel=find&q=slow&match=10");
+  while (!deferred.has("editor")) await page.waitForTimeout(10);
+  await page.evaluate(() => { location.hash = "#/edit?path=%2Fother.txt&panel=find&q=absent&match=21"; });
+  await title("Search match not found · /other.txt · Editor · Cyberdeck");
+  const destination = page.url();
+  deferred.get("editor")!(); deferred.delete("editor");
+  await page.locator('[aria-hidden=true] .cm-content').getByText("Text for /slow.txt").waitFor({ state: "attached" });
+  expect(page.url()).toBe(destination);
+  expect(await page.getByRole("status").filter({ hasText: "Search match not found" }).isVisible()).toBe(true);
+  await page.goBack();
+  await title("Find “slow” · /slow.txt · Editor · Peer A · Cyberdeck");
+  expect(await page.locator(".cm-searchMatch-selected:visible").textContent()).toBe("slow");
+  await page.evaluate(() => { location.hash = "#/edit?path=%2Fother.txt&panel=find&q=%5B&regex=1"; });
+  await title("Invalid search expression · /other.txt · Editor · Cyberdeck");
+});
+
+test("Editor Find on a denied peer preserves the serving session and locks on a local denial", async () => {
+  let localDenied = false;
+  await page.route("**/api/nodes/peer-a/proxy/fs/text?*", route => route.fulfill({ status: 401, json: { error: "Denied" } }));
+  await page.route("**/api/status", route => localDenied ? route.fulfill({ status: 401, json: { error: "Locked" } }) : route.continue());
+  await go("edit?node=peer-a&path=%2Fnotes.txt&panel=find&q=guide");
+  await title("/notes.txt unavailable · Editor · Peer A · Cyberdeck");
+  const address = page.url(), length = await page.evaluate(() => history.length);
+  await page.getByRole("alert").getByText(/selected machine denied/).waitFor();
+  localDenied = true;
+  await page.getByRole("button", { name: "Retry preview" }).click();
+  await title("Locked · Cyberdeck");
+  expect(await page.locator(".cm-editor").count()).toBe(0);
+  expect(page.url()).toBe(address);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+});
+
+test("Editor Find and Data page controls are visible at phone and desktop widths", async () => {
+  const dirs = Array.from({ length: 101 }, (_, i) => ({
+    name: "Item " + i, path: "/docs/" + i, root: "/docs", kind: "data", size_bytes: 101 - i, cache_bytes: 0, mtime: 1,
+  }));
+  await page.route("**/api/data", route => route.fulfill({ json: { dirs } }));
+  for (const width of [390, 1280]) for (const colorScheme of ["light", "dark"] as const) {
+    await page.setViewportSize({ width, height: 800 }); await page.emulateMedia({ colorScheme });
+    for (const state of ["find", "missing-match", "directory-page", "missing-page"]) {
+      if (state === "find") {
+        await go("edit?path=%2Fguide.txt"); await page.getByRole("link", { name: "Find", exact: true }).click();
+        await page.getByRole("textbox", { name: "Find", exact: true }).waitFor();
+      } else if (state === "missing-match") {
+        await go("edit?path=%2Fguide.txt&panel=find&q=absent&match=100");
+        await title("Search match not found · /guide.txt · Editor · Cyberdeck");
+      } else {
+        await go("data?node=self&page=" + (state === "directory-page" ? 2 : 3));
+        const control = page.getByRole("link", { name: state === "directory-page" ? "Previous page" : "First page" });
+        await control.scrollIntoViewIfNeeded();
+        expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const shots = process.env.CYBERDECK_NAV_SHOTS;
+      if (shots) await page.screenshot({ path: join(shots, state + "-" + width + "-" + colorScheme + ".png"), animations: "disabled" });
+    }
+  }
+});
