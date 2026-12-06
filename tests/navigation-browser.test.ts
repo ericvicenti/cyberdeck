@@ -1492,3 +1492,74 @@ test("Editor Find and Data page controls are visible at phone and desktop widths
     }
   }
 });
+
+test("Files permissions restore the selected entry and node without applying a draft", async () => {
+  await go("files?path=/tree-fixture&node=peer-a&selected=report+%231.txt");
+  const row=page.getByTestId("row-report #1.txt");await row.click({button:"right"});
+  await page.getByText("Permissions…",{exact:true}).click();
+  const dialog=page.getByRole("dialog",{name:"Permissions — report #1.txt"});
+  await dialog.waitFor();await title("report #1.txt · Permissions · /tree-fixture · Files · Peer A · Cyberdeck");
+  const saved=page.url(),length=await page.evaluate(()=>history.length);
+  expect(await param("permissions")).toBe("report #1.txt");
+  await dialog.getByLabel("Others write").check();expect(page.url()).toBe(saved);
+  const tab=await browser.newPage();
+  try {
+    await tab.goto(saved);const check=tab.getByRole("dialog").getByLabel("Others write");await check.waitFor();
+    expect(await check.isChecked()).toBe(false);expect(await tab.title()).toContain("Peer A");
+  } finally {await tab.close();}
+  await page.reload();await dialog.waitFor();expect(await dialog.getByLabel("Others write").isChecked()).toBe(false);
+  await page.goBack();await title("report #1.txt · /tree-fixture · Files · Peer A · Cyberdeck");
+  await page.goForward();await dialog.waitFor();expect(page.url()).toBe(saved);
+  expect(await page.evaluate(()=>history.length)).toBe(length);
+  await dialog.getByLabel("Owner read").focus();await page.keyboard.press("Escape");
+  expect(await param("permissions")).toBeNull();expect(await param("selected")).toBe("report #1.txt");
+  expect(mutations).toEqual([]);
+});
+
+test("Files creation forms restore the directory and keep proposed names private", async () => {
+  await go("files?path=/tree-fixture&node=peer-b&sort=size");
+  await page.getByTestId("row-a+b.md").waitFor();
+  for(const [kind,id,initial] of [["folder","new-folder","untitled folder"],["file","new-file","untitled.txt"]]){
+    await page.getByTestId(id).click();const name="New "+kind;
+    const dialog=page.getByRole("dialog",{name});await dialog.waitFor();
+    await title(name+" · /tree-fixture · Files · Peer B · Cyberdeck");
+    expect(await param("create")).toBe(kind);const shared=page.url();
+    await dialog.getByLabel("Name").fill("private unsaved name");expect(page.url()).toBe(shared);
+    await page.reload();await dialog.waitFor();expect(await dialog.getByLabel("Name").inputValue()).toBe(initial);
+    await dialog.getByRole("button",{name:"Cancel"}).click();await title("/tree-fixture · Files · Peer B · Cyberdeck");
+    await page.goBack();await dialog.waitFor();expect(page.url()).toBe(shared);
+    await page.goForward();await title("/tree-fixture · Files · Peer B · Cyberdeck");
+  }
+  expect(await param("sort")).toBe("size");expect(mutations).toEqual([]);
+});
+
+test("Files dialog links canonicalize conflicts and keep missing or filtered permission targets read only",async()=>{
+  await go("files?path=/tree-fixture&permissions=absent&permissions=Other&create=file");
+  await title("File unavailable · Permissions · /tree-fixture · Files · Cyberdeck");
+  expect(await param("permissions")).toBe("absent");expect(await param("create")).toBeNull();
+  expect(await page.getByRole("dialog").getByRole("button",{name:"Apply"}).count()).toBe(0);
+  await page.getByRole("button",{name:"Close",exact:true}).click();await page.goBack();
+  await page.getByRole("dialog",{name:"File unavailable"}).waitFor();
+  await go("files?path=/tree-fixture&q=report&permissions=Other");
+  await page.getByRole("dialog",{name:"File unavailable"}).waitFor();
+  await go("files?path=/tree-fixture&info=Other&permissions=Other&create=folder");
+  await title("Other · File info · Cyberdeck");expect(await param("permissions")).toBeNull();expect(await param("create")).toBeNull();
+  await go("files?path=/tree-fixture&permissions=..%2Felsewhere&create=bad");
+  await title("/tree-fixture · Files · Cyberdeck");expect(await param("permissions")).toBeNull();expect(await param("create")).toBeNull();
+  expect(mutations).toEqual([]);
+});
+
+test("Files form links wait for authorization, retry in place and ignore a previous directory",async()=>{
+  const pattern="**/api/nodes/peer-b/proxy/fs/list?**";let deny=true;
+  await page.route(pattern,r=>deny?r.fulfill({status:403,json:{error:"Denied"}}):r.continue());
+  await go("files?node=peer-b&path=/tree-fixture&create=file");
+  await title("Access denied · /tree-fixture · Files · Peer B · Cyberdeck");
+  const saved=page.url();expect(await page.getByRole("dialog").count()).toBe(0);
+  deny=false;await page.getByRole("button",{name:"Retry listing"}).click();await page.getByRole("dialog",{name:"New file"}).waitFor();
+  expect(page.url()).toBe(saved);
+  await go("files?path=/slow&permissions=alpha.txt");while(!deferred.has("files")) await new Promise(resolve=>setTimeout(resolve,10));
+  await page.evaluate(()=>location.hash="#/files?path=/tree-fixture&create=folder");await page.getByRole("dialog",{name:"New folder"}).waitFor();
+  deferred.get("files")?.();deferred.delete("files");await settle();await title("New folder · /tree-fixture · Files · Cyberdeck");
+  await page.route("**/api/fs/list?**",r=>r.fulfill({status:401,json:{error:"Expired"}}));await page.reload();
+  await title("Locked · Cyberdeck");expect(await param("create")).toBe("folder");expect(mutations).toEqual([]);
+});

@@ -142,6 +142,11 @@ function canonicalizeFileParams(params: URLSearchParams) {
     if (value && (key !== "node" || value !== "self")) params.set(key, value);
     else params.delete(key);
   }
+  const permissions = params.get("permissions"), create = params.get("create");
+  if (!params.has("info") && permissions && fileName(permissions)) params.set("permissions", permissions);
+  else params.delete("permissions");
+  if (!params.has("info") && !params.has("permissions") && (create === "file" || create === "folder")) params.set("create", create);
+  else params.delete("create");
 }
 
 export function routeHash(view: string, params: URLSearchParams | Record<string, string> = {}): string {

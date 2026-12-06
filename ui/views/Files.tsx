@@ -1,4 +1,4 @@
-import { fileTreeContains, readRoute, updateParams, useRouteTitle, writeRoute } from "../lib/navigation";
+import { fileTreeContains, readRoute, routeHash, updateParams, useRouteTitle, writeRoute } from "../lib/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, readPrivateNode, post, rawUrl, navigate, routeNode, fmtBytes, fmtAgo, fmtMode, fmtOctal, ApiError } from "../lib/api";
 import { useFleet, type Target } from "../lib/fleet";
@@ -57,6 +57,7 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4" onMouseDown={props.onClose}>
       <div
+        role="dialog" aria-modal="true" aria-label={props.title}
         className={`w-full ${props.wide ? "max-w-[540px]" : "max-w-[420px]"} rounded-xl border border-zinc-700 bg-zinc-900 p-5 shadow-2xl`}
         onMouseDown={(e) => e.stopPropagation()}
       >
@@ -67,8 +68,9 @@ function Modal(props: { title: string; onClose: () => void; children: React.Reac
   );
 }
 
-function NameDialog(props: { title: string; initial: string; action: string; onSubmit: (v: string) => void; onClose: () => void }) {
+function NameDialog(props: { title: string; initial: string; action: string; onSubmit: (v: string) => void | Promise<void>; onClose: () => void }) {
   const [value, setValue] = useState(props.initial);
+  const [submitting, setSubmitting] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     ref.current?.focus();
@@ -77,13 +79,16 @@ function NameDialog(props: { title: string; initial: string; action: string; onS
   return (
     <Modal title={props.title} onClose={props.onClose}>
       <form
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
-          if (value.trim()) props.onSubmit(value.trim());
+          if (!value.trim() || submitting) return;
+          setSubmitting(true);
+          try { await props.onSubmit(value.trim()); } finally { setSubmitting(false); }
         }}
       >
         <input
           ref={ref}
+          aria-label="Name"
           value={value}
           onChange={(e) => setValue(e.target.value)}
           className="w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-zinc-500"
@@ -92,7 +97,7 @@ function NameDialog(props: { title: string; initial: string; action: string; onS
           <button type="button" onClick={props.onClose} className="rounded-lg px-3 py-1.5 text-sm text-zinc-400 hover:bg-zinc-800">
             Cancel
           </button>
-          <button type="submit" className="rounded-lg bg-zinc-100 px-4 py-1.5 text-sm font-medium text-zinc-900 hover:bg-white">
+          <button type="submit" disabled={submitting} className="rounded-lg bg-zinc-100 px-4 py-1.5 text-sm font-medium text-zinc-900 hover:bg-white">
             {props.action}
           </button>
         </div>
@@ -104,6 +109,7 @@ function NameDialog(props: { title: string; initial: string; action: string; onS
 function ChmodDialog(props: { entry: Entry; path: string; node: string; onDone: () => void; onClose: () => void; toast: (s: string) => void }) {
   const [mode, setMode] = useState(props.entry.mode & 0o777);
   const [recursive, setRecursive] = useState(false);
+  const [saving, setSaving] = useState(false);
   const groupsDef = [
     { label: "Owner", shift: 6 },
     { label: "Group", shift: 3 },
@@ -135,6 +141,7 @@ function ChmodDialog(props: { entry: Entry; path: string; node: string; onDone: 
                   <td key={b.label} className="py-1.5 text-center">
                     <input
                       type="checkbox"
+                      aria-label={`${g.label} ${b.label}`}
                       checked={on}
                       onChange={() => setMode(on ? mode & ~(b.bit << g.shift) : mode | (b.bit << g.shift))}
                       className="h-4 w-4 accent-emerald-500"
@@ -162,13 +169,16 @@ function ChmodDialog(props: { entry: Entry; path: string; node: string; onDone: 
           Cancel
         </button>
         <button
+          disabled={saving}
           onClick={async () => {
+            if (saving) return;
+            setSaving(true);
             try {
               await post("/api/fs/chmod", { path: joinPath(props.path, props.entry.name), mode: mode.toString(8).padStart(3, "0"), recursive }, props.node);
               props.onDone();
             } catch (err) {
               props.toast(String(err instanceof Error ? err.message : err));
-            }
+            } finally { setSaving(false); }
           }}
           className="rounded-lg bg-zinc-100 px-4 py-1.5 text-sm font-medium text-zinc-900 hover:bg-white"
         >
@@ -362,10 +372,27 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
   const [transientDialog, setTransientDialog] = useState<Dialog>(null);
   const infoName = params.get("info");
   const infoEntry = listing?.entries.find(e => e.name === infoName);
-  const dialog: Dialog = infoName ? (infoEntry ? { kind: "info", entry: infoEntry } : null) : transientDialog;
+  const permissions = params.get("permissions"), create = params.get("create");
+  const sharedDialog = !!(infoName || permissions || create);
+  const dialogHash = routeHash("files", params);
+  const owner = useMemo(() => ({ hash: dialogHash }), [dialogHash]);
+  const activeDialog = useRef<typeof owner | null>(null);
+  useEffect(() => {
+    activeDialog.current = owner;
+    return () => { activeDialog.current = null; };
+  }, [owner]);
   const setDialog = (value: Dialog) => {
-    if (value?.kind === "info") updateParams({ info: value.entry.name });
-    else { if (infoName) updateParams({ info: null }); setTransientDialog(value); }
+    const next: Record<string, string | null> = { info: null, permissions: null, create: null };
+    if (value?.kind === "info") next.info = value.entry.name;
+    else if (value?.kind === "chmod") next.permissions = value.entry.name;
+    else if (value?.kind === "newFile" || value?.kind === "newFolder") next.create = value.kind === "newFile" ? "file" : "folder";
+    else {
+      setTransientDialog(value);
+      if (sharedDialog) updateParams(next);
+      return;
+    }
+    setTransientDialog(null);
+    updateParams(next);
   };
   const filter = params.get("q") ?? "";
   const setFilter = (q: string) => updateParams({ q, deep: null }, "edit");
@@ -470,6 +497,30 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
       });
   }, [listing, showHidden, filter, sortKey, sortDir]);
 
+  const permissionEntry = permissions && !deep ? visible.find(entry => entry.name === permissions && Number.isInteger(entry.mode) && entry.mode >= 0) : undefined;
+  let dialog = transientDialog;
+  if (infoName) dialog = infoEntry ? { kind: "info", entry: infoEntry } : null;
+  else if (permissions) dialog = permissionEntry ? { kind: "chmod", entry: permissionEntry } : null;
+  else if (create) dialog = listing ? { kind: create === "file" ? "newFile" : "newFolder" } : null;
+
+  // A completed filesystem action belongs to the form that submitted it.
+  const finishForm = () => {
+    if (activeDialog.current !== owner || location.hash !== dialogHash) return;
+    setDialog(null);
+    load();
+  };
+  const submitNew = async (name: string) => {
+    if (!listing || location.hash !== dialogHash) return;
+    const dest = joinPath(listing.path, name);
+    try {
+      if (create === "file") await fsPost("/api/fs/write", { path: dest, content: "" });
+      else await fsPost("/api/fs/mkdir", { path: dest });
+      finishForm();
+    } catch (reason) {
+      if (activeDialog.current === owner && location.hash === dialogHash) toast(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+
   // URL names can be shared by another account or hidden by a filter. Only
   // visible entries returned by this directory are eligible for file actions.
   const selectedNames = new Set(requested);
@@ -479,6 +530,8 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
   const qualifier = node ? ` · ${target?.name || node}` : "";
   const detailTitle = error && directory?.denied ? `Access denied · ${path} · Files` : error ? `Cannot open ${path} · Files`
     : infoName ? `${listing && !infoEntry ? "File not found" : infoName} · File info`
+    : permissions ? `${!listing ? "Loading" : permissionEntry ? permissions : "File unavailable"} · Permissions · ${path} · Files`
+    : create ? `${create === "file" ? "New file" : "New folder"} · ${path} · Files`
     : deep ? `${searchError ? "Search unavailable" : !deepResults ? "Searching" : "Search"} · ${filter} · ${path} · Files`
     : requested.length ? `${selectionLabel} · ${path} · Files`
     : failedBranch ? `Folder unavailable · ${failedBranch} · Files` : undefined;
@@ -609,13 +662,12 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       const inField = (ev.target as HTMLElement)?.tagName?.match(/INPUT|TEXTAREA|SELECT/);
-      if (inField) return;
-      if (infoName && ev.key === "Escape") {
+      if (sharedDialog && ev.key === "Escape") {
         ev.preventDefault();
-        updateParams({ info: null });
+        setDialog(null);
         return;
       }
-      if (dialog || !listing || deep || error) return;
+      if (inField || sharedDialog || dialog || !listing || deep || error) return;
       const mod = ev.metaKey || ev.ctrlKey;
       if (mod && ev.key === "a") {
         ev.preventDefault();
@@ -641,7 +693,7 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, sel, clip, listing, dialog, deep, error, infoName, selPaths, requested.length, ctx]);
+  }, [visible, sel, clip, listing, dialog, deep, error, sharedDialog, selPaths, requested.length, ctx]);
 
   useEffect(() => {
     const close = () => setCtx(null);
@@ -1090,30 +1142,15 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
 
       {/* dialogs */}
       {infoName && listing && !infoEntry && <Modal title="File not found" onClose={() => setDialog(null)}><p>No file named {infoName} in this directory.</p></Modal>}
-      {dialog?.kind === "newFolder" && (
-        <NameDialog
-          title="New folder"
-          initial="untitled folder"
-          action="Create"
-          onClose={() => setDialog(null)}
-          onSubmit={async (name) => {
-            await fsPost("/api/fs/mkdir", { path: joinPath(listing!.path, name) }).catch((err) => toast(String(err.message ?? err)));
-            setDialog(null);
-            load();
-          }}
-        />
-      )}
-      {dialog?.kind === "newFile" && (
-        <NameDialog
-          title="New file"
-          initial="untitled.txt"
-          action="Create"
-          onClose={() => setDialog(null)}
-          onSubmit={async (name) => {
-            await fsPost("/api/fs/write", { path: joinPath(listing!.path, name), content: "" }).catch((err) => toast(String(err.message ?? err)));
-            setDialog(null);
-            load();
-          }}
+      {permissions && listing && !permissionEntry && <Modal title="File unavailable" onClose={() => setDialog(null)}>
+        <p>{permissions} is unavailable in this directory view.</p>
+        <button className="mt-4 underline" onClick={() => setDialog(null)}>Close</button>
+      </Modal>}
+      {(dialog?.kind === "newFolder" || dialog?.kind === "newFile") && (
+        <NameDialog key={JSON.stringify([node, path, create])}
+          title={create === "file" ? "New file" : "New folder"}
+          initial={create === "file" ? "untitled.txt" : "untitled folder"}
+          action="Create" onClose={() => setDialog(null)} onSubmit={submitNew}
         />
       )}
       {dialog?.kind === "rename" && (
@@ -1150,7 +1187,7 @@ function FileBrowser({ params, onLocked, targets }: FilesProps & { targets: Targ
         />
       )}
       {dialog?.kind === "chmod" && listing && (
-        <ChmodDialog entry={dialog.entry} path={listing.path} node={node} toast={toast} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} />
+        <ChmodDialog key={JSON.stringify([node, path, permissions])} entry={dialog.entry} path={listing.path} node={node} toast={toast} onClose={() => setDialog(null)} onDone={finishForm} />
       )}
       {dialog?.kind === "info" && listing && <InfoDialog entry={dialog.entry} path={listing.path} listing={listing} onClose={() => setDialog(null)} />}
       {dialog?.kind === "delete" && (
