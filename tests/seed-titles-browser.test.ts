@@ -71,6 +71,7 @@ const toolEvents = [
  { type: "tool_result", toolCallId: "continued-call", name: "continue_session", output: { sessionId: "two", title: "Recorded successor" } },
  { type: "message", role: "assistant", content: "These are recorded tool results" },
 ];
+let cursorService = false, cursorFailure = "", holdContinuation = false;
 let historyCount = 106, historyReadStatus = 200, invalidHistory = "", holdHistory = false;
 let recordedSteps = false, stepGraphStatus = 200, largeGraph = false, outsideRead = 200, outsideMode = "", holdOutside = false;
 const stepChild = "script step /?&", outsideChild = "late:child /?&", outsideParent = "archived parent";
@@ -233,12 +234,22 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       if (status !== 200) return fail(status, "Run history unavailable.");
       const runs = Array.from({length:historyCount}, (_, n) => ({
         ...run("history/" + n, node), account:session(action.sessionId, node).account,
-        sessionId:action.sessionId, title:`Recorded run ${n+1}`, createdAt:300-n
+        sessionId:action.sessionId, title:`Recorded run ${n+1}`, createdAt:1000-n
       }));
       if (invalidHistory === "owner") runs[0].account = "another-account";
       if (invalidHistory === "session") runs[0].sessionId = "another-session";
       if (invalidHistory === "child") runs[0].rootRunId = "other-root";
       if (invalidHistory === "duplicate") runs[1] = runs[0];
+      if (cursorService) {
+        const offset = action.cursor ? runs.findIndex(run => run.createdAt === action.cursor.createdAt && run.id === action.cursor.id) + 1 : 0;
+        if (action.cursor && !offset) return fail(400, "Invalid cursor");
+        if (action.cursor && holdContinuation) await new Promise<void>(resolve => pending.add(resolve));
+        if (action.cursor && cursorFailure === "denied") return fail(403, "Archive denied");
+        const batch = runs.slice(offset, offset + 200), last = batch.at(-1);
+        const nextCursor = last && offset + batch.length < runs.length ? {createdAt:last.createdAt, id:last.id} : null;
+        if (action.cursor && cursorFailure === "repeated") batch[0] = runs[offset - 1];
+        return ok({_: "ListRunsResponse", runs:batch, nextCursor:cursorFailure === "wrong-tail" ? {createdAt:100, id:"wrong"} : nextCursor});
+      }
       return ok({_: "ListRunsResponse", runs});
     }
     if (action._ === "ListRuns" && action.sessionId === "inline") {
@@ -266,6 +277,16 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       return ok({_: "ListRunsResponse", runs:[{...run(stepChild,node),rootRunId:"detail-run",parentRunId:"detail-run",depth:1,kind:"script",planStepId:"recorded-step",title:"Transform dataset",status:"failed",error:{code:"STEP_ERROR",message:"Recorded transformation failed",detail:{operation:"fixture mapping"}}}]});
     }
     if (largeGraph && action._ === "ListRuns" && action.rootRunId === "failed-run") {
+      if (cursorService) {
+        const first = Array.from({length:200}, (_, i) => ({...run("step-" + i, node), rootRunId:"failed-run", parentRunId:"failed-run", depth:1, createdAt:i+1}));
+        const cursor = {createdAt:200, id:"step-199"};
+        if (!action.cursor) return ok({_: "ListRunsResponse", runs:first, nextCursor:cursor});
+        if (action.cursor.createdAt !== cursor.createdAt || action.cursor.id !== cursor.id) return fail(400, "Invalid tree cursor");
+        return ok({_: "ListRunsResponse", runs:[
+          {...run(outsideParent,node),rootRunId:"failed-run",parentRunId:"failed-run",depth:1,createdAt:201},
+          {...run(outsideChild,node),rootRunId:"failed-run",parentRunId:outsideParent,depth:2,createdAt:202,title:"Archived transform",status:"failed",error:{code:"ARCHIVED",message:"Archived transformation failed"}}
+        ], nextCursor:null});
+      }
       return ok({_: "ListRunsResponse", runs:Array.from({length:Math.min(action.limit || 50,200)},(_,i)=>({...run(`recent-step-${i}`,node),depth:1,parentRunId:"failed-run",rootRunId:"failed-run"}))});
     }
     if (largeGraph && action._ === "GetRun" && [outsideChild,outsideParent].includes(id)) {
@@ -472,7 +493,7 @@ let browser:Browser;
 beforeAll(async()=>{browser=await chromium.launch();});
 afterAll(async()=>{for(const release of pending)release();await browser.close();server.stop(true);expect(unexpected).toEqual([]);expect(errors).toEqual([]);});
 async function fresh(fn:(page:Page)=>Promise<void>){
- historyCount=106; historyReadStatus=200; invalidHistory=""; holdHistory=false;
+ cursorService=false; cursorFailure=""; holdContinuation=false; historyCount=106; historyReadStatus=200; invalidHistory=""; holdHistory=false;
  const page=await browser.newPage({viewport:{width:1280,height:900}});page.setDefaultTimeout(12000);page.on("pageerror",e=>errors.push(e.message));
  page.setDefaultNavigationTimeout(process.env.CYBERDECK_TEST_ORIGIN ? 30000 : 12000);
  await page.route("**/*",route=>new URL(route.request().url()).origin===server.url.origin?route.continue():route.abort());
@@ -3911,7 +3932,9 @@ for (const view of ["Seed","Sessions"]) {
   await title(page,historyTitle(4)); await page.getByRole("link",{name:/Recorded run 200/}).waitFor();
   expect(await page.getByRole("button",{name:"Next",exact:true}).isDisabled()).toBe(true);
   await page.getByText("The server returns the newest 200 runs.").waitFor();
-  await page.goto(historyHref(view,99));await title(page,historyTitle(1));expect(page.url()).not.toContain("run-page");
+  await page.goto(historyHref(view,99));await title(page,"Run history unavailable · Seed · Peer B · Cyberdeck");
+  await page.getByText("This server did not provide a continuation for older runs.", {exact:false}).waitFor();
+  expect(page.url()).toContain("run-page");
  }),browserBudget);
 
  test(`Seed run history ${view} retains a denied page, validates roots and retries with the recipient's signing node`,()=>fresh(async page=>{
@@ -4347,4 +4370,64 @@ test("Seed plan step binds external server reads to the selected node and releas
   await title(page,"peer-a Second conversation · Seed session · Peer A · Cyberdeck");
   expect(await page.getByRole("dialog").count()).toBe(0);
   expect(reads.slice(start).some(row => row.node === "external" && row.action.runId === "detail-run")).toBe(true);
+}), browserBudget);
+
+for (const view of ["Seed", "Sessions"]) {
+ test(`Seed cursor history ${view} opens page five directly and follows signed pages through history`, () => fresh(async page => {
+  cursorService = true; historyCount = 253;
+  const start = reads.length;
+  await page.goto(historyHref(view, 5));
+  await title(page, historyTitle(5));
+  const dialog = page.getByRole("dialog"), url = page.url(), length = await page.evaluate(() => history.length);
+  await dialog.getByRole("link", { name: /Recorded run 201/ }).waitFor();
+  expect(await dialog.getByRole("link").count()).toBe(50);
+  const pages = reads.slice(start).filter(r => r.action._ === "ListRuns" && r.action.limit === 200);
+  expect(pages.map(r => [r.node, r.action.cursor])).toEqual([["peer-b", undefined], ["peer-b", { createdAt: 801, id: "history/199" }]]);
+  await dialog.getByRole("button", { name: "Next", exact: true }).click(); await title(page, historyTitle(6));
+  expect(await dialog.getByRole("link").count()).toBe(3);
+  expect(await dialog.getByRole("button", { name: "Next", exact: true }).isDisabled()).toBe(true);
+  await page.goBack(); await title(page, historyTitle(5)); expect(page.url()).toBe(url);
+  await page.goForward(); await title(page, historyTitle(6));
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.reload(); await title(page, historyTitle(6));
+  const other = await browser.newPage();
+  try { await other.goto(url); await title(other, historyTitle(5)); await other.getByRole("link", { name: /Recorded run 250/ }).waitFor(); }
+  finally { await other.close(); }
+ }), browserBudget);
+}
+test("Seed cursor history refuses repeated rows and mismatched cursors, and retries a denied continuation", () => fresh(async page => {
+  cursorService = true; historyCount = 205;
+  const address = historyHref("Seed", 5);
+  for (const problem of ["wrong-tail", "repeated", "denied"]) {
+    cursorFailure = problem;
+    await page.goto("about:blank"); await page.goto(address);
+    await title(page, problem === "denied" ? "Access denied · Seed · Peer B · Cyberdeck" : "Run history unavailable · Seed · Peer B · Cyberdeck");
+    expect(await page.getByRole("dialog").getByRole("link").count()).toBe(0);
+  }
+  const link = page.url(), length = await page.evaluate(() => history.length);
+  cursorFailure = ""; await page.getByRole("button", { name: "Retry", exact: true }).click(); await title(page, historyTitle(5));
+  expect(await page.getByRole("dialog").getByRole("link").count()).toBe(5);
+  expect(page.url()).toBe(link); expect(await page.evaluate(() => history.length)).toBe(length);
+}), browserBudget);
+
+test("Seed cursor history stops requesting further pages after navigation away", () => fresh(async page => {
+  cursorService = true; historyCount = 601; holdContinuation = true;
+  await page.goto(historyHref("Seed", 11));
+  await waitInlineFixture(() => reads.some(row => row.action._ === "ListRuns" && !!row.action.cursor));
+  await page.getByTestId("nav-controls").click(); await title(page, "Controls · Cyberdeck");
+  for (const release of pending) release(); pending.clear();
+  await page.waitForTimeout(100);
+  expect(reads.some(row => row.action.cursor?.id === "history/399")).toBe(false);
+  expect(await page.title()).toBe("Controls · Cyberdeck");
+}), browserBudget);
+
+test("Seed cursor workflow resolves a selected error on the second signed tree page", () => fresh(async page => {
+  cursorService = true; largeGraph = true;
+  const start = reads.length;
+  await page.goto(selectionHref("error=" + encodeURIComponent(outsideChild), "peer-a"));
+  const expected = "Error · Archived transform · Seed run · Peer A · Cyberdeck";
+  await title(page, expected); await page.getByRole("dialog").getByText("Archived transformation failed", { exact: true }).waitFor();
+  expect(reads.slice(start).some(row => row.node === "peer-a" && row.action.cursor?.id === "step-199")).toBe(true);
+  expect(reads.slice(start).some(row => row.action._ === "GetRun" && [outsideParent, outsideChild].includes(row.action.runId))).toBe(false);
+  await page.reload(); await title(page, expected);
 }), browserBudget);

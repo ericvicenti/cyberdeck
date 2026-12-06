@@ -106,7 +106,7 @@ function transcriptParams(params: URLSearchParams, next: Extract<SeedAgentsRoute
     if (next.expandedDetails?.includes(owner) || next.inlineRunDetails?.includes(owner)) result.set("workflow-error", next.workflowError);
   }
   if (next.panel) result.set("panel", next.panel);
-  if (next.panel === "runs" && next.runPage && [2, 3, 4].includes(next.runPage)) result.set("run-page", String(next.runPage));
+  if (next.panel === "runs" && next.runPage && Number.isSafeInteger(next.runPage) && next.runPage > 1) result.set("run-page", String(next.runPage));
   if (next.panel === "plan" && next.stepId) {
     result.set("step", next.stepId);
     if (next.planRunId) result.set("plan-run", next.planRunId);
@@ -184,7 +184,7 @@ function NativeSeedSession({ id, node, params }: { id: string; node: string; par
     stepId: panel === "plan" ? step! : undefined,
     planRunId: panel === "plan" && planRun ? planRun : undefined,
     planRef: panel === "plan" && !planRun && planRef ? planRef : undefined,
-    runPage: panel === "runs" && /^[2-4]$/.test(params.get("run-page") || "") ? Number(params.get("run-page")) : undefined,
+    runPage: panel === "runs" && /^[1-9]\d*$/.test(params.get("run-page") || "") && Number.isSafeInteger(Number(params.get("run-page"))) && Number(params.get("run-page")) > 1 ? Number(params.get("run-page")) : undefined,
     attachmentId: panel === "attachment" ? attachmentId : undefined,
     toolId: panel === "tool" ? toolId : undefined,
     fullPayload: panel === "tool" && (full === "input" || full === "output" || full === "both") ? full : undefined,
