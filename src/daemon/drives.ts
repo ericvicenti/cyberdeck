@@ -69,6 +69,8 @@ export type Breakdown = {
   /** The walk hit its time limit or could not read everything: the folders are a lower bound. */
   partial: boolean;
   entries: FolderSize[];
+  /** Set when this volume is only walked on request, with the reason. */
+  hold?: string;
 };
 export type NetworkMount = { source: string; mount: string; totalBytes: number; usedBytes: number; freeBytes: number };
 export type DiskMap = { at: number; os: string; volumes: DiskInfo[]; network: NetworkMount[]; breakdowns: Breakdown[]; drives: Drive[]; pools: Pool[]; /** SMART needs root: false when the daemon cannot sudo without a password. */ smartReadable: boolean };
@@ -293,7 +295,7 @@ export const BREAKDOWN_TTL_MS = 24 * 3600_000;
 const WALK_TIMEOUT_MS = Number(process.env.CYBERDECK_WALK_TIMEOUT_MS) || 120 * 60_000;
 
 function ensure(db: Database) {
-  db.run("CREATE TABLE IF NOT EXISTS volume_trees (mount TEXT PRIMARY KEY, at INTEGER NOT NULL, partial INTEGER NOT NULL, entries TEXT NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS volume_walks (mount TEXT PRIMARY KEY, at INTEGER NOT NULL, took INTEGER NOT NULL, partial INTEGER NOT NULL, entries TEXT NOT NULL)");
 }
 const walking = new Map<string, Promise<void>>();
 
@@ -303,25 +305,42 @@ const walkRoot = (mount: string) => (mount === "/" && platform() === "darwin" ? 
 async function walk(db: Database, mount: string) {
   const root = walkRoot(mount);
   const sudo = await canSudo();
-  const r = await serialDu(() => run([...(sudo ? ["sudo", "-n"] : []), ...lowPriority(), "du", "-xk", "-d", String(WALK_DEPTH), root], WALK_TIMEOUT_MS));
+  let started = Date.now();
+  const r = await serialDu(() => { started = Date.now(); return run([...(sudo ? ["sudo", "-n"] : []), ...lowPriority(), "du", "-xk", "-d", String(WALK_DEPTH), root], WALK_TIMEOUT_MS); });
   const strip = (e: FolderSize): FolderSize => ({ path: e.path.slice(root.length) || "/", bytes: e.bytes, children: e.children.map(strip) });
   const entries = root === mount ? parseDu(r.out, root) : parseDu(r.out, root).map(strip);
   ensure(db);
   // du exits non-zero when it could not read something: without root that is the normal case, and the sizes are a lower bound
-  db.query("INSERT INTO volume_trees (mount, at, partial, entries) VALUES (?, ?, ?, ?) ON CONFLICT(mount) DO UPDATE SET at = excluded.at, partial = excluded.partial, entries = excluded.entries")
-    .run(mount, Date.now(), r.killed || !r.ok ? 1 : 0, JSON.stringify(entries));
+  db.query("INSERT INTO volume_walks (mount, at, took, partial, entries) VALUES (?, ?, ?, ?, ?) ON CONFLICT(mount) DO UPDATE SET at = excluded.at, took = excluded.took, partial = excluded.partial, entries = excluded.entries")
+    .run(mount, Date.now(), Date.now() - started, r.killed || !r.ok ? 1 : 0, JSON.stringify(entries));
 }
 
-/** Each volume's stored folder sizes; starts a walk (in the background) for any that is missing, stale, or asked for `fresh`. */
-export function breakdowns(db: Database, mounts: string[], fresh = false): Breakdown[] {
+/** A walk that took an hour is not repeated daily: a volume is re-walked after the TTL or 50 times its last walk, whichever is longer. */
+export const walkStale = (age: number, took: number) => age > Math.max(BREAKDOWN_TTL_MS, took * 50);
+
+/** Why a volume is never walked on its own: too small to matter, or on a pool that is not healthy (a long walk is load a failing disk should not get unasked). */
+export function walkHold(v: Pick<DiskInfo, "totalBytes" | "poolHealth">): string | null {
+  if (v.totalBytes < 4 * 1024 ** 3) return "too small to measure";
+  if (v.poolHealth && v.poolHealth !== "ONLINE") return `pool is ${v.poolHealth}`;
+  return null;
+}
+
+/**
+ * Each volume's stored folder sizes. Unless `measure` is false, starts a background walk for a volume that has none or
+ * a stale one and is not held (`walkHold`); `fresh: true` re-walks every volume not held, `fresh: "<mount>"` that one
+ * volume whatever its hold (the person asked).
+ */
+export function breakdowns(db: Database, volumes: Pick<DiskInfo, "mount" | "totalBytes" | "poolHealth">[], opts: { fresh?: boolean | string; measure?: boolean } = {}): Breakdown[] {
   ensure(db);
-  return mounts.map((mount) => {
-    const row = db.query("SELECT at, partial, entries FROM volume_trees WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null;
-    if (!walking.has(mount) && (fresh || !row || Date.now() - row.at > BREAKDOWN_TTL_MS)) {
+  return volumes.map((v) => {
+    const mount = v.mount, hold = walkHold(v);
+    const row = db.query("SELECT at, took, partial, entries FROM volume_walks WHERE mount = ?").get(mount) as { at: number; took: number; partial: number; entries: string } | null;
+    const due = opts.fresh === mount || (!hold && (opts.fresh === true || !row || walkStale(Date.now() - row.at, row.took)));
+    if (opts.measure !== false && !walking.has(mount) && due) {
       const job = walk(db, mount).catch(() => {}).finally(() => walking.delete(mount));
       walking.set(mount, job);
     }
-    return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" : "ready", partial: !!row?.partial, entries: row ? JSON.parse(row.entries) : [] };
+    return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" : "ready", partial: !!row?.partial, entries: row ? JSON.parse(row.entries) : [], ...(hold ? { hold } : {}) };
   });
 }
 
@@ -329,11 +348,7 @@ export function breakdowns(db: Database, mounts: string[], fresh = false): Break
 export const walksDone = () => Promise.all([...walking.values()]);
 
 /** This machine's whole picture. `measure: false` reports stored folder sizes without starting walks. */
-export async function diskMap(db: Database, volumes: DiskInfo[], opts: { fresh?: boolean; measure?: boolean } = {}): Promise<DiskMap> {
-  const hw = await readHardware(opts.fresh);
-  const mounts = volumes.map((v) => v.mount);
-  const rows = opts.measure === false
-    ? (ensure(db), mounts.map((mount) => { const row = db.query("SELECT at, partial, entries FROM volume_trees WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null; return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" as const : "ready" as const, partial: !!row?.partial, entries: row ? JSON.parse(row.entries) as FolderSize[] : [] }; }))
-    : breakdowns(db, mounts, opts.fresh);
-  return { at: Date.now(), os: platform(), volumes, breakdowns: rows, ...hw };
+export async function diskMap(db: Database, volumes: DiskInfo[], opts: { fresh?: boolean | string; measure?: boolean } = {}): Promise<DiskMap> {
+  const hw = await readHardware(opts.fresh === true);
+  return { at: Date.now(), os: platform(), volumes, breakdowns: breakdowns(db, volumes, opts), ...hw };
 }

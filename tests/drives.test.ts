@@ -181,7 +181,7 @@ test("probable copies: same folder name and size within 2% on two volumes", () =
 import { Database } from "bun:sqlite";
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
-import { breakdowns, walksDone } from "../src/daemon/drives";
+import { breakdowns, walkHold, walkStale, walksDone } from "../src/daemon/drives";
 import { startTestServer, tmpHomeDir } from "./helpers";
 
 test("a volume's folders are measured in the background and kept; a second ask reuses them", async () => {
@@ -191,13 +191,26 @@ test("a volume's folders are measured in the background and kept; a second ask r
     mkdirSync(join(dir, "a", "b"), { recursive: true });
     writeFileSync(join(dir, "a", "b", "blob"), "x".repeat(300_000));
     const db = new Database(":memory:");
-    expect(breakdowns(db, [dir])).toEqual([{ mount: dir, measuredAt: null, state: "measuring", partial: false, entries: [] }]);
+    const vol = { mount: dir, totalBytes: 100 * GB };
+    expect(breakdowns(db, [vol], { measure: false })[0].state).toBe("ready");
+    expect(breakdowns(db, [vol])).toEqual([{ mount: dir, measuredAt: null, state: "measuring", partial: false, entries: [] }]);
     await walksDone();
-    const [again] = breakdowns(db, [dir]);
+    const [again] = breakdowns(db, [vol]);
     expect(again).toMatchObject({ state: "ready", partial: false, entries: [] }); // nothing over 1 GB in the fixture
     expect(again.measuredAt).toBeGreaterThan(0);
-    expect(breakdowns(db, [dir], true)[0].state).toBe("measuring");
+    expect(breakdowns(db, [vol], { fresh: true })[0].state).toBe("measuring");
     await walksDone();
+    // a volume on a pool that is not healthy is walked only when that volume is asked for by name
+    const sick = { ...vol, poolHealth: "DEGRADED" };
+    db.run("DELETE FROM volume_walks");
+    expect(breakdowns(db, [sick])[0]).toMatchObject({ state: "ready", hold: "pool is DEGRADED", measuredAt: null });
+    expect(breakdowns(db, [sick], { fresh: true })[0].state).toBe("ready");
+    expect(breakdowns(db, [sick], { fresh: dir })[0].state).toBe("measuring");
+    await walksDone();
+    expect(walkHold({ totalBytes: GB })).toBe("too small to measure");
+    // an hour-long walk is good for 50 hours, a quick one for a day
+    expect(walkStale(30 * 3600_000, 3600_000)).toBe(false);
+    expect(walkStale(30 * 3600_000, 60_000)).toBe(true);
   } finally { cleanup(); }
 });
 

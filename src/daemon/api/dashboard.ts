@@ -2,7 +2,7 @@
 //   GET /api/dashboard  -> { at, usage: {claude, codex}, disks, system, activity, redundancy, backup }
 //   GET /api/disks      -> { at, disks } (just this node's volumes, each with its fill `trend`; the `disks` MCP tool reads it from every peer)
 //   GET /api/disks/usage?wait=ms&fresh=1 -> SpaceReport (what is using the space: home entries and repos; `disk_usage` reads it from every peer)
-//   GET /api/disks/map?fresh=1&measure=0 -> DiskMap (physical drives with SMART, ZFS pool layout, network mounts, each volume's biggest folders; the Disks view asks every node)
+//   GET /api/disks/map?fresh=1&mount=<m>&measure=0 -> DiskMap (physical drives with SMART, ZFS pool layout, network mounts, each volume's biggest folders; the Disks view asks every node)
 //   POST /api/disks/cleanup/plan {idleDays?} -> CleanupPlan (rebuildable build output in idle repos; `free_space` asks every peer)
 //   POST /api/disks/cleanup/apply {id, reason?} -> CleanupResult (re-checks each folder, removes it, audits)
 //   GET  /api/usage/codex/resets -> the Codex rate-limit reset credits (with expiry)
@@ -619,7 +619,11 @@ export function registerDashboardRoutes(app: Hono, db: Database, cfg: CyberdeckC
     const waitMs = Math.min(Math.max(Number(c.req.query("wait")) || 0, 0), 30_000);
     return c.json(await spaceReport(db, cfg.roots, { waitMs, fresh: Boolean(c.req.query("fresh")) }));
   });
-  app.get("/api/disks/map", async (c) => c.json(await diskMap(db, await ownDisks(), { fresh: Boolean(c.req.query("fresh")), measure: c.req.query("measure") !== "0" })));
+  app.get("/api/disks/map", async (c) => {
+    const disks = await ownDisks(), mount = c.req.query("mount");
+    const fresh = !c.req.query("fresh") ? false : mount && disks.some((d) => d.mount === mount) ? mount : !mount;
+    return c.json(await diskMap(db, disks, { fresh, measure: c.req.query("measure") !== "0" }));
+  });
   app.post("/api/disks/cleanup/plan", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { idleDays?: number };
     return c.json(await planCleanup(db, cfg.junkDirs, { idleDays: typeof body.idleDays === "number" ? body.idleDays : undefined }));

@@ -78,7 +78,7 @@ function FolderList({ parent }: { parent: FolderSize }) {
 }
 
 /** One volume as parts of its capacity, with a legend that names every part. */
-function UsageBar({ disk, map }: { disk: DiskInfo; map: DiskMap | null }) {
+function UsageBar({ disk, map, onMeasure }: { disk: DiskInfo; map: DiskMap | null; onMeasure: () => void }) {
   const b = map?.breakdowns.find((x) => x.mount === disk.mount);
   const parts = segments(disk, b);
   const total = parts.reduce((n, p) => n + p.bytes, 0) || 1;
@@ -101,11 +101,15 @@ function UsageBar({ disk, map }: { disk: DiskInfo; map: DiskMap | null }) {
         })}
       </div>
       {entry && <FolderList parent={entry} />}
-      <p className="mt-1.5 text-[10px] text-zinc-500">
-        {!map ? "Folder sizes need a newer Cyberdeck on this machine."
-          : !b || (b.measuredAt === null && b.state === "ready") ? "Folders not measured yet."
-          : b.state === "measuring" ? (b.measuredAt ? `Re-measuring folders; these are from ${fmtAgo(b.measuredAt)}.` : "Measuring folders for the first time. This can take several minutes on a big disk.")
-          : `Folders measured ${fmtAgo(b.measuredAt)}${b.partial ? "; some could not be read, so sizes are a lower bound" : ""}.`}
+      <p className="mt-1.5 flex flex-wrap items-center gap-x-2 text-[10px] text-zinc-500">
+        <span>
+          {!map ? "Folder sizes need a newer Cyberdeck on this machine."
+            : !b ? "Folders not measured yet."
+            : b.state === "measuring" ? (b.measuredAt ? `Re-measuring folders; these are from ${fmtAgo(b.measuredAt)}.` : "Measuring folders for the first time. A big disk takes minutes, a big archive hours.")
+            : b.measuredAt === null ? (b.hold ? `Not measured on its own: ${b.hold}.` : "Folders not measured yet.")
+            : `Folders measured ${fmtAgo(b.measuredAt)}${b.partial ? "; the walk was cut short or could not read everything, so sizes are a lower bound" : ""}.`}
+        </span>
+        {map && b && b.state === "ready" && <button type="button" className="min-h-6 rounded-sm px-1 text-zinc-400 underline decoration-zinc-700 underline-offset-2 hover:text-sky-300" onClick={onMeasure}>{b.measuredAt === null ? "Measure now" : "Measure again"}</button>}
       </p>
     </div>
   );
@@ -164,7 +168,7 @@ function DriveRow({ d }: { d: Drive }) {
   );
 }
 
-function MachineSection({ m, onRemeasure, busy }: { m: Machine; onRemeasure: () => void; busy: boolean }) {
+function MachineSection({ m, onMeasure }: { m: Machine; onMeasure: (mount: string) => void }) {
   const used = (m.volumes ?? []).reduce((n, v) => n + v.usedBytes, 0), total = (m.volumes ?? []).reduce((n, v) => n + v.totalBytes, 0);
   return (
     <section className="hud-card p-4" data-testid="disks-machine" id={`machine-${m.name.toLowerCase()}`}>
@@ -172,7 +176,6 @@ function MachineSection({ m, onRemeasure, busy }: { m: Machine; onRemeasure: () 
         <h2 className="hud-label neon">{m.name}</h2>
         <div className="flex items-center gap-3 text-[10px] text-zinc-500">
           {m.volumes && <span>{size(used)} used of {size(total)}</span>}
-          {m.map && <button type="button" className="min-h-6 rounded-sm border border-zinc-700 px-2 text-zinc-300 hover:border-sky-400 hover:text-sky-300 disabled:opacity-50" disabled={busy} onClick={onRemeasure}>{busy ? "Starting…" : "Re-measure"}</button>}
         </div>
       </div>
       {!m.volumes ? (
@@ -188,7 +191,7 @@ function MachineSection({ m, onRemeasure, busy }: { m: Machine; onRemeasure: () 
                   <button type="button" className="font-mono text-zinc-100 hover:text-sky-300 focus-visible:outline focus-visible:outline-sky-400" onClick={() => navigate("storage", storageRoute(m.id, v))} title="Open this volume's detail and fill trend">{v.mount}</button>
                   <span className="font-mono tabular-nums text-zinc-400"><span style={{ color: LEVEL_COLOR[level] }}>{v.percent}%</span> · {size(v.freeBytes)} free of {size(v.totalBytes)}{v.poolHealth && v.poolHealth !== "ONLINE" ? <span className="text-red-400"> · {v.poolHealth}</span> : null}</span>
                 </div>
-                <UsageBar disk={v} map={m.map} />
+                <UsageBar disk={v} map={m.map} onMeasure={() => onMeasure(v.mount)} />
               </div>
             );
           })}
@@ -251,7 +254,6 @@ export function Disks({ onLocked }: { params: URLSearchParams; onLocked: () => v
   const maps = useFleetQuery<DiskMap>("/api/disks/map", { intervalMs: 30_000, timeoutMs: 45_000, onLocked });
   // every node answers this one, whatever build it runs: the volumes of a node that has no map yet
   const plain = useFleetQuery<{ at: number; disks: DiskInfo[] }>("/api/disks", { intervalMs: 60_000, onLocked });
-  const [busy, setBusy] = useState<string | null>(null);
 
   const machines: Machine[] = maps.targets.map((t) => {
     const a = maps.results.find((r) => r.node.id === t.id), b = plain.results.find((r) => r.node.id === t.id);
@@ -268,9 +270,9 @@ export function Disks({ onLocked }: { params: URLSearchParams; onLocked: () => v
   const silent = machines.filter((m) => !m.volumes);
   const drives = machines.flatMap((m) => m.map?.drives ?? []);
 
-  const remeasure = async (m: Machine) => {
-    setBusy(m.id);
-    try { await apiOn(m.id, "/api/disks/map?fresh=1"); maps.refresh(); } catch {} finally { setBusy(null); }
+  const measure = async (m: Machine, mount: string) => {
+    try { await apiOn(m.id, `/api/disks/map?fresh=1&mount=${encodeURIComponent(mount)}`); } catch {}
+    maps.refresh();
   };
   const jump = (c: Cell) => document.getElementById(`machine-${c.machine.name.toLowerCase()}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
@@ -321,7 +323,7 @@ export function Disks({ onLocked }: { params: URLSearchParams; onLocked: () => v
           )}
         </section>
 
-        {machines.map((m) => <MachineSection key={m.id} m={m} busy={busy === m.id} onRemeasure={() => remeasure(m)} />)}
+        {machines.map((m) => <MachineSection key={m.id} m={m} onMeasure={(mount) => measure(m, mount)} />)}
       </div>
     </div>
   );

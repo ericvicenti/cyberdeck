@@ -42,7 +42,7 @@ use `bun` for everything.
   fill = how full), a "needs attention" list, then per machine each volume split into its biggest folders, ZFS pools by
   disk group, and physical drives with SMART counters. Each node answers `GET /api/disks/map` (`src/daemon/drives.ts`:
   pure parsers for `zpool list -vHp`, `zpool status -v`, `lsblk -J`, `smartctl -j`, `du -d 3`; hardware cached 30 min,
-  folder walks 24 h in `volume_trees`); a node on an older build is shown from `/api/disks` alone. The rules the
+  folder walks in `volume_walks`, never started unasked on an unhealthy pool); a node on an older build is shown from `/api/disks` alone. The rules the
   view applies (treemap layout, findings, segments, drive health) are pure in `src/shared/diskview.ts`. The UI must not
   import runtime code from `src/daemon/` (types only). Tests: `tests/drives.test.ts`.
 - **Fleet-first views, no page-wide machine selection** (`docs/FLEET.md` §7). `ui/lib/api.ts` addresses a node
