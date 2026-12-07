@@ -375,6 +375,15 @@ test("PDF original keeps out-of-range and password selections on the requested r
 });
 
 test("PDF original works through gateways that deny framing HTTP documents", async () => {
+  // The actual Probe dashboard permits same-origin reads and disallows
+  // connect-src blob:. The reader can open the bytes it already authenticated.
+  await page.addInitScript(() => {
+    const fetcher = window.fetch;
+    window.fetch = (...args) => {
+      if (String(args[0]).startsWith("blob:")) throw new TypeError("Gateway disallows blob fetch");
+      return fetcher(...args);
+    };
+  });
   let httpFrameRequests = 0;
   await page.route("**/*", async route => {
     if (route.request().resourceType() === "document" && route.request().frame().parentFrame()) {

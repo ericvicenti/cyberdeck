@@ -60,7 +60,7 @@ function pdfLink(params: URLSearchParams, original: boolean, pages?: number) {
 function OriginalPdf({ params, visible, onLocked }: PdfViewProps) {
   const path = params.get("path") || "", node = params.get("node") || "";
   const name = path.split("/").pop() || path;
-  const [source, setSource] = useState<string>();
+  const [source, setSource] = useState<{url: string; bytes: Blob}>();
   const [error, setError] = useState<Failure>();
   const [attempt, setAttempt] = useState(0);
   const { page, rotation } = selection(params);
@@ -91,8 +91,9 @@ function OriginalPdf({ params, visible, onLocked }: PdfViewProps) {
         throw Object.assign(new Error("Invalid PDF"), { name: "InvalidPDFException" });
       }
       if (signal.aborted) return;
-      url = URL.createObjectURL(bytes.slice(0, bytes.size, "application/pdf"));
-      setSource(url);
+      const pdf = bytes.slice(0, bytes.size, "application/pdf");
+      url = URL.createObjectURL(pdf);
+      setSource({url, bytes:pdf});
     })().catch(reason => {
       if (!signal.aborted) setError(failure(reason));
     });
@@ -118,8 +119,8 @@ function OriginalPdf({ params, visible, onLocked }: PdfViewProps) {
   return <section className="flex min-h-0 flex-1 flex-col" aria-label={`Original PDF: ${name}`} data-testid="pdf-original">
     <div className="flex flex-wrap items-center gap-4 border-b border-zinc-800 px-3 py-2 text-sm">
       <a className="inline-flex min-h-11 items-center underline" href={pdfLink(params, false)}>Return to preview</a>
-      {source && <a className="ml-auto inline-flex min-h-11 items-center underline" href={source + "#" + fragment} target="_blank" rel="noopener noreferrer">Open in browser viewer</a>}
-      {source && <a className="inline-flex min-h-11 items-center underline" href={source} download={name}>Download original</a>}
+      {source && <a className="ml-auto inline-flex min-h-11 items-center underline" href={source.url + "#" + fragment} target="_blank" rel="noopener noreferrer">Open in browser viewer</a>}
+      {source && <a className="inline-flex min-h-11 items-center underline" href={source.url} download={name}>Download original</a>}
     </div>
     {(error || viewer.error) && <div role="alert" className="m-4 text-sm text-red-300">{error?.title || viewer.error}. <button className="min-h-11 px-2 underline" onClick={() => setAttempt(v => v + 1)}>Retry original</button></div>}
     {missingHit && <div role="alert" className="m-4 text-sm">This occurrence was not found on page {page}. <button className="min-h-11 underline" onClick={() => updateParams({hit:null})}>Return to search</button></div>}
@@ -127,7 +128,7 @@ function OriginalPdf({ params, visible, onLocked }: PdfViewProps) {
     {missing && <div role="alert" className="m-4 text-sm">Page {page} does not exist. This PDF has {viewer.pages} pages. <button className="min-h-11 underline" onClick={() => updateParams({page:null})}>First page</button></div>}
     {!error && !source && <p role="status" className="m-4 text-sm">Loading original PDF…</p>}
     {source && <div className={missingHit || emptySidebar || missing || viewer.error ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={missingHit || emptySidebar || missing || !!viewer.error}>
-      <OriginalPdfFrame key={source} source={source} name={name} visible={visible} params={params} page={page} zoom={zoom} rotation={rotation} onStatus={setViewer} />
+      <OriginalPdfFrame key={source.url} source={source.bytes} name={name} visible={visible} params={params} page={page} zoom={zoom} rotation={rotation} onStatus={setViewer} />
     </div>}
   </section>;
 }

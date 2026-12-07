@@ -1720,8 +1720,9 @@ bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed cursor|Seed
   Once upgraded, the link survives rqbit ID reassignment. Playlist and entry
   context survive. The frame keeps one player when normalizing an active link.
   If the child cannot acknowledge a route, the parent retains the selection
-  and reports an unavailable view. Open it separately or open the same dashboard
-  link in the signed Probe portal. Retry reconnects a responding player in place.
+  and reports an unavailable view. Open it separately or copy the dashboard link
+  into a signed-in Probe browser. A direct click from an unrelated site can lose
+  its fragment at the host-only cookie sign-in redirect. Retry reconnects a responding player in place.
 - The full PDF viewer and the authenticated browser-viewer handoff are described
   under Original PDFs. The URL uses `sidebar`, `scroll`, `spread`, `properties`,
   `find` and `hit` in original mode. Search options use `caseSensitive`,

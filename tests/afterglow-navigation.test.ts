@@ -405,3 +405,14 @@ test("retrying a slow Afterglow acknowledgement preserves the live child and his
   expect(await page.evaluate(()=>history.length)).toBe(count);
   await page.goBack();await afterglow().getByRole("heading",{name:"Series",exact:true}).waitFor();
 });
+
+test("the signed-out Afterglow recovery copies the full portal route without the local credential", async () => {
+  await page.addInitScript(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:async (value:string)=>{(window as any).copied=value;}}}));
+  await page.route(parent.url.origin+"/api/applications",route=>route.fulfill({json:{applications:[{id:"afterglow",name:"Afterglow",url:"https://probe.vicenti.net:8444/"}]}}));
+  await page.route("https://probe.vicenti.net:8444/**",route=>route.fulfill({status:401,body:"Sign in"}));
+  const link=outerUrl(nestedRoute);
+  await page.goto(link);await page.getByRole("button",{name:"Copy Probe link"}).click();
+  await page.getByRole("button",{name:"Probe link copied"}).waitFor();
+  expect(await page.evaluate(()=>(window as any).copied)).toBe("https://probe.vicenti.net/deck/"+new URL(link).hash);
+  expect(page.url()).toBe(link);
+});

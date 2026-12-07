@@ -58,6 +58,8 @@ export function AfterglowFrame({
   const acknowledgementTimer = useRef<number | undefined>(undefined);
   const hasResponder = useRef(false);
   const [unanswered, setUnanswered] = useState("");
+  const [copiedPortal, setCopiedPortal] = useState("");
+  const [manualCopy, setManualCopy] = useState("");
   const [retry, setRetry] = useState<{src:string; attempt:number}>();
   const currentParams = useRef(params);
   currentParams.current = params;
@@ -200,7 +202,14 @@ export function AfterglowFrame({
       </div>
       {unavailable && <div role="alert" className="flex flex-wrap items-center gap-x-4 border-b border-zinc-800 px-4 py-2 text-sm">
         <span>Afterglow hasn’t confirmed this view.</span>
-        {portal && <a className="inline-flex min-h-11 items-center underline" href={portal} target="_blank" rel="noopener noreferrer">Open this view in Probe</a>}
+        {portal && <>
+          <button className="min-h-11 underline" onClick={async () => {
+            try { await navigator.clipboard.writeText(portal); setCopiedPortal(portal); }
+            catch { setManualCopy(portal); }
+          }}>{copiedPortal === portal ? "Probe link copied" : "Copy Probe link"}</button>
+          {manualCopy === portal && <input aria-label="Probe link" className="min-w-0 bg-transparent" value={portal} readOnly autoFocus onFocus={event => event.currentTarget.select()} />}
+          <span>Open the copied link in a signed-in browser.</span>
+        </>}
         <a className="inline-flex min-h-11 items-center underline" href={standalone.href} target="_blank" rel="noopener noreferrer">Open Afterglow separately</a>
         <button className="min-h-11 underline" onClick={retryConnection}>Retry connection</button>
       </div>}

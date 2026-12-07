@@ -43,7 +43,7 @@ type View = { params: URLSearchParams; visible: boolean; page: number; zoom: str
 /** A single local viewer document owns form and annotation edits. Only the
  * Cyberdeck window writes browser history, including on viewer toolbar input. */
 export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
-  source: string; name: string; onStatus: (status: OriginalStatus) => void;
+  source: Blob; name: string; onStatus: (status: OriginalStatus) => void;
 }) {
   const iframe = useRef<HTMLIFrameElement>(null);
   const current = useRef(view);
@@ -221,7 +221,7 @@ export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
         });
         if (password) observer.observe(password, {attributes:true, attributeFilter:["open"]});
         signal.addEventListener("abort", () => observer.disconnect(), {once:true});
-        const bytes = await (await fetch(source, {signal})).arrayBuffer();
+        const bytes = await source.arrayBuffer();
         if (!signal.aborted) await app.open({data:new Uint8Array(bytes), filename:name});
       } catch {
         if (!signal.aborted) onStatus({error:"Original PDF unavailable"});
