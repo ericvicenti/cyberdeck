@@ -374,6 +374,20 @@ test("PDF original keeps out-of-range and password selections on the requested r
   expect(page.url()).not.toContain("fixture-password");expect(mutations).toEqual([]);
 });
 
+test("PDF original works through gateways that deny framing HTTP documents", async () => {
+  let httpFrameRequests = 0;
+  await page.route("**/*", async route => {
+    if (route.request().resourceType() === "document" && route.request().frame().parentFrame()) {
+      httpFrameRequests++;
+      await route.fulfill({status:200,headers:{"X-Frame-Options":"DENY"},body:"Gateway"});
+    } else await route.continue();
+  });
+  await go("/guide.pdf",{original:"1",page:"2"});
+  await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  expect(await page.frameLocator('iframe[title="guide.pdf"]').locator("#pageNumber").inputValue()).toBe("2");
+  expect(httpFrameRequests).toBe(0);
+});
+
 test("PDF original remembers layout, sidebar and document properties across direct links and Back", async () => {
   await go("/guide.pdf", {original:"1", page:"2", sidebar:"pages", scroll:"page", spread:"odd", properties:"1"});
   const child = page.frameLocator('iframe[title="guide.pdf"]');

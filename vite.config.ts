@@ -61,9 +61,16 @@ for (const name of [...viewerContents.keys()].sort()) {
 }
 const viewerBase = `assets/pdfjs-original-${pdfVersion}-${viewerDigest.digest("hex").slice(0, 16)}`;
 const viewerFiles = new Map([...viewerContents].map(([name, bytes]) => [viewerBase + "/" + name, bytes]));
+// The portal sends X-Frame-Options on HTTP documents. Construct the reader
+// from this compile-time template inside the authenticated dashboard instead.
+// Only packaged assets are substituted. The upstream CSP stays on the reader.
+const viewerMarkup = viewerContents.get(html)!.toString()
+  .replace('href="locale/locale.json"', `href="/${viewerBase}/web/locale/locale.json"`)
+  .replace('href="viewer.css"', `href="/${viewerBase}/web/viewer.css"`)
+  .replace('src="boot.mjs"', `src="/${viewerBase}/web/boot.mjs"`);
 export default defineConfig({
   root: "ui",
-  define: { __ORIGINAL_PDF_VIEWER__: JSON.stringify("/" + viewerBase + "/web/viewer.html") },
+  define: { __ORIGINAL_PDF_MARKUP__: JSON.stringify(viewerMarkup) },
   plugins: [react(), tailwindcss(), {
     name: "seed-plan-digest",
     enforce: "pre",

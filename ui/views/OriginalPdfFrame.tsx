@@ -5,7 +5,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { version } from "pdfjs-dist/package.json";
 import { readRoute, routeHash, writeRoute } from "../lib/navigation";
 
-declare const __ORIGINAL_PDF_VIEWER__: string;
+declare const __ORIGINAL_PDF_MARKUP__: string;
 
 type ViewerApplication = {
   initializedPromise: Promise<void>;
@@ -157,7 +157,7 @@ export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
     };
     const ready = async (event: Event) => {
       const child: ViewerWindow | undefined = (event as CustomEvent).detail?.source;
-      if (!child || child !== frame.contentWindow || child.location.origin !== location.origin) return;
+      if (!child || child !== frame.contentWindow || !frame.contentDocument || child.document !== frame.contentDocument || child.location.href !== "about:srcdoc") return;
       app = child.PDFViewerApplication;
       const assets = "/assets/pdfjs-" + version;
       child.PDFViewerApplicationOptions.setAll({
@@ -231,6 +231,6 @@ export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
     return () => { controller.abort(); clearTimeout(bootTimeout); cancelAnimationFrame(scheduled); restore.current = () => {}; };
   }, [source, name, onStatus]);
   useLayoutEffect(() => { restore.current(); }, [view.visible, view.page, view.zoom, view.rotation, view.params]);
-  return <iframe ref={iframe} data-cyberdeck-pdf-viewer title={name} src={__ORIGINAL_PDF_VIEWER__}
+  return <iframe ref={iframe} data-cyberdeck-pdf-viewer title={name} srcDoc={__ORIGINAL_PDF_MARKUP__}
     className="min-h-0 w-full flex-1 border-0" />;
 }

@@ -364,3 +364,44 @@ test("Afterglow links with spaces and Unicode restore the browser-encoded child 
   await rendered.waitFor();
   expect(page.url()).toBe(outerUrl(encoded));
 });
+
+test("an unanswered Afterglow frame keeps its deep link and recovers when its gateway admits the browser", async () => {
+  let admitted=false;
+  await page.route(child.url.origin+"/**", async route=>{
+    if (!admitted && route.request().resourceType()==="document") {
+      await route.fulfill({status:401,contentType:"text/plain",body:"Sign in"});
+    } else await route.continue();
+  });
+  const selected=outerUrl(nestedRoute);
+  await page.goto(selected);
+  const length=await page.evaluate(()=>history.length);
+  const retry=page.getByRole("button",{name:"Retry connection"});
+  await retry.waitFor();
+  expect(await page.title()).toBe("View unavailable · Afterglow · Cyberdeck");
+  const childUrl=new URL((await page.getByRole("link",{name:"Open Afterglow separately"}).getAttribute("href"))!);
+  expect(childUrl.origin).toBe(child.url.origin);expect(childUrl.hash.slice(1)).toBe(nestedRoute);
+  expect(childUrl.searchParams.has("cyberdeck")).toBe(false);
+  admitted=true;await retry.click();
+  await afterglow().getByRole("heading",{name:"Example Show · Season 2 · Episode 2"}).waitFor();
+  await page.waitForFunction(()=>document.title.startsWith("Example Show"));
+  expect(page.url()).toBe(selected);expect(await page.evaluate(()=>history.length)).toBe(length);
+  expect(await retry.count()).toBe(0);
+});
+
+test("retrying a slow Afterglow acknowledgement preserves the live child and history", async () => {
+  await page.goto(outerUrl("series"));
+  await afterglow().getByRole("heading",{name:"Series",exact:true}).waitFor();
+  const live=page.frames().find(f=>f.url().startsWith(child.url.href))!;
+  await live.evaluate(()=>{(window as any).holdParentRoute=true;document.body.dataset.player="retained";});
+  await page.evaluate(href=>location.hash=new URL(href).hash,outerUrl("watch/42/3"));
+  const retry=page.getByRole("button",{name:"Retry connection"});
+  await retry.waitFor();
+  const count=await page.evaluate(()=>history.length);
+  await live.evaluate(()=>{(window as any).holdParentRoute=false;});
+  await retry.click();
+  await afterglow().getByRole("heading",{name:"Playing Episode 2"}).waitFor();
+  expect(await live.locator("body").getAttribute("data-player")).toBe("retained");
+  expect(await page.title()).toBe("Playing Episode 2 · Afterglow · Cyberdeck");
+  expect(await page.evaluate(()=>history.length)).toBe(count);
+  await page.goBack();await afterglow().getByRole("heading",{name:"Series",exact:true}).waitFor();
+});

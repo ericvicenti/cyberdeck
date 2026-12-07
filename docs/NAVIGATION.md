@@ -1328,6 +1328,8 @@ read-only retry. **Return to preview** restores the selected page and zoom.
 The opener keeps its rotation and history.
 
 The full Mozilla PDF.js viewer receives authenticated document bytes in memory.
+Its frame is created from the bundled viewer template. The same template works
+on the private Probe dashboard, which prohibits framing HTTP responses.
 The parent owns history and the title. Page, zoom, rotation, sidebar, scroll
 and spread mode, Find query, its options and occurrence, and document properties
 restore without remounting the reader. A spread in page-at-a-time mode opens at
@@ -1717,6 +1719,9 @@ bun test tests/seed-titles-browser.test.ts --test-name-pattern 'Seed cursor|Seed
   its Cyberdeck frame. A legacy numeric ID upgrades against the current library.
   Once upgraded, the link survives rqbit ID reassignment. Playlist and entry
   context survive. The frame keeps one player when normalizing an active link.
+  If the child cannot acknowledge a route, the parent retains the selection
+  and reports an unavailable view. Open it separately or open the same dashboard
+  link in the signed Probe portal. Retry reconnects a responding player in place.
 - The full PDF viewer and the authenticated browser-viewer handoff are described
   under Original PDFs. The URL uses `sidebar`, `scroll`, `spread`, `properties`,
   `find` and `hit` in original mode. Search options use `caseSensitive`,
