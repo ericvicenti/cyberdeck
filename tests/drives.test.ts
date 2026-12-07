@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseDu2, parseLsblk, parseMacStorage, parseNetworkDf, parseSmart, parseZpoolList, parseZpoolStatus } from "../src/daemon/drives";
+import { parseDu, parseLsblk, parseMacStorage, parseNetworkDf, parseSmart, parseZpoolList, parseZpoolStatus } from "../src/daemon/drives";
 import { macVolumeMounts } from "../src/daemon/api/dashboard";
 import { driveHealth, worthShowing, findings, probableCopies, segments, treemap, volumeLevel } from "../src/shared/diskview";
 
@@ -118,16 +118,20 @@ test("network mounts are another machine's disk and are listed apart", () => {
     .toEqual([{ source: "10.255.0.3:/sentinel-old", mount: "/mnt/sentinel", totalBytes: 23000000000 * 1024, usedBytes: 18000000000 * 1024, freeBytes: 4800000000 * 1024 }]);
 });
 
-test("du: folders with their biggest children; a killed walk keeps what it finished", () => {
+test("du: folders as a tree; a killed walk keeps what it finished; a one-child folder is skipped over", () => {
   const kb = (g: number) => String(g * 1024 * 1024);
-  const full = [`${kb(40)}\t/data/Movies/HD`, `${kb(2)}\t/data/Movies/small`, `${kb(50)}\t/data/Movies`, `${kb(0.2)}\t/data/tiny`, `${kb(9)}\t/data/My Files`, `${kb(60)}\t/data`].join("\n");
-  expect(parseDu2(full, "/data")).toEqual([
-    { path: "/data/Movies", bytes: 50 * GB, children: [{ path: "/data/Movies/HD", bytes: 40 * GB }, { path: "/data/Movies/small", bytes: 2 * GB }] },
+  const full = [`${kb(30)}\t/data/Movies/HD/2019`, `${kb(40)}\t/data/Movies/HD`, `${kb(2)}\t/data/Movies/small`, `${kb(50)}\t/data/Movies`, `${kb(0.2)}\t/data/tiny`, `${kb(9)}\t/data/My Files`, `${kb(60)}\t/data`].join("\n");
+  expect(parseDu(full, "/data")).toEqual([
+    { path: "/data/Movies", bytes: 50 * GB, children: [{ path: "/data/Movies/HD", bytes: 40 * GB, children: [{ path: "/data/Movies/HD/2019", bytes: 30 * GB, children: [] }] }, { path: "/data/Movies/small", bytes: 2 * GB, children: [] }] },
     { path: "/data/My Files", bytes: 9 * GB, children: [] },
   ]);
   // killed before /data/Movies finished: its total is the children seen so far
-  expect(parseDu2(`${kb(40)}\t/data/Movies/HD\n${kb(3)}\t/data/Movies/b\n`, "/data")).toEqual([{ path: "/data/Movies", bytes: 43 * GB, children: [{ path: "/data/Movies/HD", bytes: 40 * GB }, { path: "/data/Movies/b", bytes: 3 * GB }] }]);
-  expect(parseDu2(`${kb(5)}\t/var/lib\n${kb(6)}\t/var\n${kb(9)}\t/`, "/")).toEqual([{ path: "/var", bytes: 6 * GB, children: [{ path: "/var/lib", bytes: 5 * GB }] }]);
+  expect(parseDu(`${kb(40)}\t/data/Movies/HD\n${kb(3)}\t/data/Movies/b\n`, "/data")).toEqual([{ path: "/data/Movies", bytes: 43 * GB, children: [{ path: "/data/Movies/HD", bytes: 40 * GB, children: [] }, { path: "/data/Movies/b", bytes: 3 * GB, children: [] }] }]);
+  // /home is all /home/eric: show /home/eric and what is in it
+  expect(parseDu([`${kb(82)}\t/home/eric/.chia`, `${kb(17)}\t/home/eric/.flax`, `${kb(135)}\t/home/eric`, `${kb(136)}\t/home`, `${kb(5)}\t/var/lib`, `${kb(6)}\t/var`, `${kb(170)}\t/`].join("\n"), "/")).toEqual([
+    { path: "/home/eric", bytes: 135 * GB, children: [{ path: "/home/eric/.chia", bytes: 82 * GB, children: [] }, { path: "/home/eric/.flax", bytes: 17 * GB, children: [] }] },
+    { path: "/var", bytes: 6 * GB, children: [{ path: "/var/lib", bytes: 5 * GB, children: [] }] },
+  ]);
 });
 
 const disk = { filesystem: "/dev/sda1", mount: "/", totalBytes: 100 * GB, usedBytes: 60 * GB, freeBytes: 40 * GB, percent: 60, paths: ["/"] };

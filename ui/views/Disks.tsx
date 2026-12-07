@@ -6,7 +6,7 @@
 // older build answers only `/api/disks`, and is shown with its volumes and a note.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DiskInfo } from "../../src/daemon/api/dashboard";
-import type { DiskMap, Drive, Pool } from "../../src/daemon/drives";
+import type { DiskMap, Drive, FolderSize, Pool } from "../../src/daemon/drives";
 import { driveHealth, findings, segments, treemap, volumeLevel, worthShowing, type Finding } from "../../src/shared/diskview";
 import { apiOn, fmtAgo, navigate } from "../lib/api";
 import { useFleetQuery } from "../lib/fleet";
@@ -55,6 +55,28 @@ function Stat(props: { label: string; value: string; tone?: string; sub?: string
   );
 }
 
+/** A folder's biggest subfolders; one with measured contents opens in place. */
+function FolderList({ parent }: { parent: FolderSize }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <ul className="mt-2 space-y-0.5 border-l border-zinc-800 pl-3 text-[11px]">
+      {parent.children.map((c) => {
+        const row = <><span className="min-w-0 flex-1 truncate text-left text-zinc-300">{c.children.length ? (open === c.path ? "▾ " : "▸ ") : ""}{c.path}</span>
+          <span className="hidden h-1 w-24 shrink-0 overflow-hidden rounded-sm bg-zinc-800 sm:block"><span className="block h-full bg-zinc-400" style={{ width: `${Math.min(100, (c.bytes / (parent.bytes || 1)) * 100)}%` }} /></span>
+          <span className="w-16 shrink-0 text-right font-mono tabular-nums text-zinc-200">{size(c.bytes)}</span></>;
+        return (
+          <li key={c.path}>
+            {c.children.length
+              ? <button type="button" aria-expanded={open === c.path} className="flex min-h-6 w-full items-center gap-2 rounded-sm hover:bg-zinc-800 focus-visible:outline focus-visible:outline-sky-400" onClick={() => setOpen(open === c.path ? null : c.path)}>{row}</button>
+              : <div className="flex min-h-6 items-center gap-2">{row}</div>}
+            {open === c.path && <FolderList parent={c} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** One volume as parts of its capacity, with a legend that names every part. */
 function UsageBar({ disk, map }: { disk: DiskInfo; map: DiskMap | null }) {
   const b = map?.breakdowns.find((x) => x.mount === disk.mount);
@@ -78,17 +100,7 @@ function UsageBar({ disk, map }: { disk: DiskInfo; map: DiskMap | null }) {
             : <span key={p.key} className="flex min-h-6 items-center gap-1.5 px-1">{body}</span>;
         })}
       </div>
-      {entry && (
-        <ul className="mt-2 space-y-1 border-l border-zinc-800 pl-3 text-[11px]">
-          {entry.children.map((c) => (
-            <li key={c.path} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-zinc-300">{c.path}</span>
-              <span className="h-1 w-24 shrink-0 overflow-hidden rounded-sm bg-zinc-800"><span className="block h-full bg-zinc-400" style={{ width: `${Math.min(100, (c.bytes / entry.bytes) * 100)}%` }} /></span>
-              <span className="w-16 shrink-0 text-right font-mono tabular-nums text-zinc-200">{size(c.bytes)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {entry && <FolderList parent={entry} />}
       <p className="mt-1.5 text-[10px] text-zinc-500">
         {!map ? "Folder sizes need a newer Cyberdeck on this machine."
           : !b || (b.measuredAt === null && b.state === "ready") ? "Folders not measured yet."

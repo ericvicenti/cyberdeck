@@ -5,7 +5,7 @@
 //     (iris sdj, 2026-10), so the counters are reported, not only the verdict.
 //   - pools: each ZFS pool's top-level vdevs. A pool is only as safe as its least redundant vdev: one
 //     single-disk vdev means one dead disk loses the pool.
-//   - breakdowns: the biggest folders of each volume (two levels), from one low-priority `du` per volume
+//   - breakdowns: the biggest folders of each volume (three levels), from one low-priority `du` per volume
 //     in the daemon's shared du queue, kept for BREAKDOWN_TTL_MS. A walk that hits its time limit keeps
 //     the folders it finished and says it is partial.
 //
@@ -61,7 +61,7 @@ export type Pool = {
   /** The `scan:` line of `zpool status`: when it was last scrubbed and what that found. */
   scan: string;
 };
-export type FolderSize = { path: string; bytes: number; children: { path: string; bytes: number }[] };
+export type FolderSize = { path: string; bytes: number; children: FolderSize[] };
 export type Breakdown = {
   mount: string;
   measuredAt: number | null;
@@ -75,28 +75,41 @@ export type DiskMap = { at: number; os: string; volumes: DiskInfo[]; network: Ne
 
 // ---------------------------------------------------------------- parsers ----
 
-/** `du -xk -d 2 <mount>` -> the mount's folders with their biggest children, biggest first. Lines may be missing (a killed walk). */
-export function parseDu2(text: string, mount: string, minBytes = 1024 ** 3, top = 8): FolderSize[] {
+/** How many folder levels a walk reports. */
+export const WALK_DEPTH = 3;
+
+/**
+ * `du -xk -d N <mount>` -> the mount's folders as a tree, biggest first, at most `top` per folder and nothing under
+ * `minBytes`. Lines may be missing (a killed walk): a folder whose own total never printed is the sum of the children
+ * that did. A folder that is almost entirely one subfolder (/home -> /home/eric) is replaced by that subfolder, so
+ * each level shown is a real choice.
+ */
+export function parseDu(text: string, mount: string, minBytes = 1024 ** 3, top = 8): FolderSize[] {
   const base = mount === "/" ? "" : mount.replace(/\/+$/, "");
-  const first = new Map<string, FolderSize>();
-  const kids: { parent: string; path: string; bytes: number }[] = [];
+  type Node = FolderSize & { seen: boolean };
+  const nodes = new Map<string, Node>();
+  const node = (path: string): Node => { let n = nodes.get(path); if (!n) { n = { path, bytes: 0, children: [], seen: false }; nodes.set(path, n); } return n; };
   for (const line of text.split("\n")) {
     const m = line.match(/^(\d+)\s+(.+)$/);
-    if (!m || !m[2].startsWith(`${base}/`)) continue;
-    const bytes = parseInt(m[1], 10) * 1024, rest = m[2].slice(base.length + 1).split("/");
-    if (!rest[0]) continue;
-    if (rest.length === 1) first.set(m[2], { path: m[2], bytes, children: [] });
-    else if (rest.length === 2) kids.push({ parent: `${base}/${rest[0]}`, path: m[2], bytes });
+    if (!m || !m[2].startsWith(`${base}/`) || m[2].length === base.length + 1) continue;
+    const n = node(m[2]);
+    n.bytes = parseInt(m[1], 10) * 1024; n.seen = true;
   }
-  for (const k of kids) {
-    // a killed walk prints children whose parent never finished: the parent is then the sum of what was seen
-    let p = first.get(k.parent);
-    if (!p) { p = { path: k.parent, bytes: 0, children: [] }; first.set(k.parent, p); (p as FolderSize & { open?: boolean }).open = true; }
-    if ((p as FolderSize & { open?: boolean }).open) p.bytes += k.bytes;
-    if (k.bytes >= minBytes) p.children.push({ path: k.path, bytes: k.bytes });
+  // link children to parents, deepest first, so an unfinished parent can be summed from finished children
+  const paths = [...nodes.keys()].sort((a, b) => b.split("/").length - a.split("/").length);
+  const roots: Node[] = [];
+  for (const path of paths) {
+    const n = nodes.get(path)!, parent = path.slice(0, path.lastIndexOf("/"));
+    if (!n.seen) n.bytes = n.children.reduce((sum, c) => sum + c.bytes, 0);
+    if (parent === base) roots.push(n);
+    else { const had = nodes.has(parent); const p = node(parent); p.children.push(n); if (!had) paths.push(parent); }
   }
-  return [...first.values()].filter((e) => e.bytes >= minBytes).sort((a, b) => b.bytes - a.bytes)
-    .map((e) => ({ path: e.path, bytes: e.bytes, children: e.children.sort((a, b) => b.bytes - a.bytes).slice(0, top) }));
+  const tidy = (n: FolderSize): FolderSize => {
+    let cur = n;
+    for (;;) { const only = cur.children.find((c) => c.bytes >= cur.bytes * 0.9 && c.children.length > 0); if (!only) break; cur = only; }
+    return { path: cur.path, bytes: cur.bytes, children: cur.children.filter((c) => c.bytes >= minBytes).sort((a, b) => b.bytes - a.bytes).slice(0, top).map(tidy) };
+  };
+  return roots.filter((r) => r.bytes >= minBytes).sort((a, b) => b.bytes - a.bytes).map(tidy);
 }
 
 /** `zpool list -vHp`: pool rows start at column 0, vdev rows with a tab; a mirror's members follow it with "-" for alloc. */
@@ -280,7 +293,7 @@ export const BREAKDOWN_TTL_MS = 24 * 3600_000;
 const WALK_TIMEOUT_MS = Number(process.env.CYBERDECK_WALK_TIMEOUT_MS) || 120 * 60_000;
 
 function ensure(db: Database) {
-  db.run("CREATE TABLE IF NOT EXISTS volume_breakdowns (mount TEXT PRIMARY KEY, at INTEGER NOT NULL, partial INTEGER NOT NULL, entries TEXT NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS volume_trees (mount TEXT PRIMARY KEY, at INTEGER NOT NULL, partial INTEGER NOT NULL, entries TEXT NOT NULL)");
 }
 const walking = new Map<string, Promise<void>>();
 
@@ -290,11 +303,12 @@ const walkRoot = (mount: string) => (mount === "/" && platform() === "darwin" ? 
 async function walk(db: Database, mount: string) {
   const root = walkRoot(mount);
   const sudo = await canSudo();
-  const r = await serialDu(() => run([...(sudo ? ["sudo", "-n"] : []), ...lowPriority(), "du", "-xk", "-d", "2", root], WALK_TIMEOUT_MS));
-  const entries = parseDu2(r.out, root).map((e) => root === mount ? e : { path: e.path.slice(root.length) || "/", bytes: e.bytes, children: e.children.map((c) => ({ path: c.path.slice(root.length), bytes: c.bytes })) });
+  const r = await serialDu(() => run([...(sudo ? ["sudo", "-n"] : []), ...lowPriority(), "du", "-xk", "-d", String(WALK_DEPTH), root], WALK_TIMEOUT_MS));
+  const strip = (e: FolderSize): FolderSize => ({ path: e.path.slice(root.length) || "/", bytes: e.bytes, children: e.children.map(strip) });
+  const entries = root === mount ? parseDu(r.out, root) : parseDu(r.out, root).map(strip);
   ensure(db);
   // du exits non-zero when it could not read something: without root that is the normal case, and the sizes are a lower bound
-  db.query("INSERT INTO volume_breakdowns (mount, at, partial, entries) VALUES (?, ?, ?, ?) ON CONFLICT(mount) DO UPDATE SET at = excluded.at, partial = excluded.partial, entries = excluded.entries")
+  db.query("INSERT INTO volume_trees (mount, at, partial, entries) VALUES (?, ?, ?, ?) ON CONFLICT(mount) DO UPDATE SET at = excluded.at, partial = excluded.partial, entries = excluded.entries")
     .run(mount, Date.now(), r.killed || !r.ok ? 1 : 0, JSON.stringify(entries));
 }
 
@@ -302,7 +316,7 @@ async function walk(db: Database, mount: string) {
 export function breakdowns(db: Database, mounts: string[], fresh = false): Breakdown[] {
   ensure(db);
   return mounts.map((mount) => {
-    const row = db.query("SELECT at, partial, entries FROM volume_breakdowns WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null;
+    const row = db.query("SELECT at, partial, entries FROM volume_trees WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null;
     if (!walking.has(mount) && (fresh || !row || Date.now() - row.at > BREAKDOWN_TTL_MS)) {
       const job = walk(db, mount).catch(() => {}).finally(() => walking.delete(mount));
       walking.set(mount, job);
@@ -319,7 +333,7 @@ export async function diskMap(db: Database, volumes: DiskInfo[], opts: { fresh?:
   const hw = await readHardware(opts.fresh);
   const mounts = volumes.map((v) => v.mount);
   const rows = opts.measure === false
-    ? (ensure(db), mounts.map((mount) => { const row = db.query("SELECT at, partial, entries FROM volume_breakdowns WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null; return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" as const : "ready" as const, partial: !!row?.partial, entries: row ? JSON.parse(row.entries) as FolderSize[] : [] }; }))
+    ? (ensure(db), mounts.map((mount) => { const row = db.query("SELECT at, partial, entries FROM volume_trees WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null; return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" as const : "ready" as const, partial: !!row?.partial, entries: row ? JSON.parse(row.entries) as FolderSize[] : [] }; }))
     : breakdowns(db, mounts, opts.fresh);
   return { at: Date.now(), os: platform(), volumes, breakdowns: rows, ...hw };
 }
