@@ -1563,3 +1563,84 @@ test("Files form links wait for authorization, retry in place and ignore a previ
   await page.route("**/api/fs/list?**",r=>r.fulfill({status:401,json:{error:"Expired"}}));await page.reload();
   await title("Locked · Cyberdeck");expect(await param("create")).toBe("folder");expect(mutations).toEqual([]);
 });
+
+const unassignedRepos = Array.from({length: 303}, (_, index) => {
+  const name = "fixture-" + String(index + 1).padStart(3, "0");
+  return {path: "/home/test/Code/" + name, name, last_commit_at: 7, risk: "safe"};
+}).reverse();
+
+test("Projects repository pages restore stable rows, node links and filters across tabs and history", async () => {
+  const beforeWrites = mutations.length;
+  await page.route("**/api/**/proxy/repos", route => route.fulfill({ json: route.request().url().includes("/peer-b/") ? unassignedRepos : [] }));
+  await go("projects?p=_repos&page=01&q=fixture");
+  await title("fixture · Unassigned repos · Projects · Cyberdeck");
+  expect(await param("page")).toBeNull();
+  const next = page.getByRole("link", {name: "Next page"});
+  await next.waitFor();
+  expect(await page.getByTestId("unassigned-row").count()).toBe(300);
+  const length = await page.evaluate(() => history.length);
+  await next.click();
+  await title("Page 2 · fixture · Unassigned repos · Projects · Cyberdeck");
+  const shared = page.url();
+  const file = page.getByRole("link", {name: "fixture-301"});
+  expect(await file.getAttribute("href")).toBe("#/files?node=peer-b&path=%2Fhome%2Ftest%2FCode%2Ffixture-301");
+  expect(await page.getByTestId("unassigned-row").count()).toBe(3);
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.reload(); await file.waitFor();
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/api/nodes/peer-b/proxy/repos", route => route.fulfill({ json: unassignedRepos }));
+    await tab.goto(shared);
+    await tab.getByRole("link", {name:"fixture-303"}).waitFor();
+    expect(await tab.getByTestId("unassigned-row").count()).toBe(3);
+  } finally { await tab.close(); }
+  await file.click(); await page.getByTestId("files-table").waitFor();
+  expect(await param("node")).toBe("peer-b");
+  await page.goBack(); await file.waitFor();
+  await page.getByTestId("unassigned-filter").fill("fixture-007");
+  await title("fixture-007 · Unassigned repos · Projects · Cyberdeck");
+  expect(await param("page")).toBeNull();
+  await page.goBack(); await file.waitFor(); expect(page.url()).toBe(shared);
+  await page.goBack(); await next.waitFor(); await page.goForward(); await file.waitFor();
+  expect(mutations.slice(beforeWrites)).toEqual([]);
+});
+
+test("Projects repository pages distinguish missing results from an interrupted machine and retry in place", async () => {
+  let denied = true;
+  await page.route("**/api/nodes/peer-b/proxy/repos", route => denied ? route.fulfill({status:403, json:{error:"Archive denied"}}) : route.fulfill({json:unassignedRepos}));
+  await go("projects?p=_repos&page=0002&page=3");
+  const where = "#/projects?p=_repos&page=2";
+  await title("Page unavailable · Unassigned repos · Projects · Cyberdeck");
+  expect(new URL(page.url()).hash).toBe(where);
+  await page.getByText("This page is outside the results from the machines that answered.").waitFor();
+  const length = await page.evaluate(() => history.length);
+  denied = false;
+  await page.getByRole("button", {name:"Retry repositories"}).click();
+  await page.getByRole("link", {name:"fixture-301"}).waitFor();
+  await title("Page 2 · Unassigned repos · Projects · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(length);
+  await go("projects?p=_repos&page=4");
+  await title("Page not found · Unassigned repos · Projects · Cyberdeck");
+  await page.getByRole("link", {name:"First page"}).click();
+  await page.getByRole("link", {name:"Next page"}).waitFor();
+  expect(await param("page")).toBeNull();
+  await go("projects?p=alpha&q=ghost&page=2");
+  await title("Alpha project · Projects · Cyberdeck");
+  expect(new URL(page.url()).hash).toBe("#/projects?p=alpha");
+});
+
+test("Projects repository pages fit desktop and phone widths", async () => {
+  await page.route("**/api/nodes/peer-b/proxy/repos", route => route.fulfill({json:unassignedRepos}));
+  const shots = process.env.CYBERDECK_NAV_SHOTS;
+  for (const width of [390,1280]) for (const colorScheme of ["light","dark"] as const) {
+    await page.setViewportSize({width,height:800}); await page.emulateMedia({colorScheme});
+    for (const [number, label] of [[2,"Page 2"],[5,"Page not found"]] as const) {
+      await go("projects?p=_repos&page=" + number);
+      await title(label + " · Unassigned repos · Projects · Cyberdeck");
+      const nav = page.getByRole("navigation", {name:"Repository pages"});
+      await nav.scrollIntoViewIfNeeded();
+      expect(await nav.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      if (shots) await page.screenshot({path:join(shots, `projects-${number}-${width}-${colorScheme}.png`), animations:"disabled"});
+    }
+  }
+}, 90000);

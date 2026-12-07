@@ -1,4 +1,4 @@
-import { updateParams, useRouteTitle } from "../lib/navigation";
+import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { apiOn, navigate, fmtAgo } from "../lib/api";
 import { type Project, type Session, type ServiceRow, pill, isoAgo, servicesForProject, serviceLogCmd, linkCommand, fleetPath, homePath } from "../lib/control";
@@ -10,27 +10,42 @@ import { NodeStrip, NodeTag } from "../components/NodePicker";
 import { Markdown } from "./Markdown";
 
 const UNASSIGNED = "_repos";
+const REPOS_PER_PAGE = 300;
 
 type RepoRow = { id: number; path: string; name: string; head_branch: string | null; dirty_files: number; untracked_files: number; stashes: number; ahead: number; risk: string; last_commit_at: number | null };
 type Repo = Tagged<RepoRow>;
 
+function validRepos(rows: RepoRow[]) {
+  return Array.isArray(rows) && rows.every(row => row && typeof row.path === "string" &&
+    typeof row.risk === "string" && (row.head_branch == null || typeof row.head_branch === "string") &&
+    (row.last_commit_at == null || Number.isFinite(row.last_commit_at)));
+}
+
 /** Projects are fleet-wide: ONE list from the Deck checkout (the slug is the identity), with the
  *  checkouts of every machine merged underneath each project by `${node}:${path}`. */
 export function Projects({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
-  const { overview: ov, source, error: err } = useOverview(onLocked);
-  const repoQuery = useFleetQuery<RepoRow[]>("/api/repos", { intervalMs: 30_000, onLocked });
+  const { overview: ov, source, error: err, refresh: refreshOverview } = useOverview(onLocked);
+  const repoQuery = useFleetQuery<RepoRow[]>("/api/repos", {
+    intervalMs: 30_000, onLocked,
+    validate: validRepos,
+  });
   const [sessions, setSessions] = useState<Session[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   // "here" is the machine serving this page, which is not the Deck source when the overview came from a peer
   const { me, selfName, hosts, nodes } = useHostTargets(ov, source);
   const repoQ = params.get("q") ?? "";
-  const setRepoQ = (q: string) => updateParams({ q }, "edit");
+  const setRepoQ = (q: string) => updateParams({ q, page: null }, "edit");
   const selected = params.get("p") ?? "";
 
   // The cross-host session index is Deck's too: read it from the node that gave us the overview.
   useEffect(() => {
     if (!source) return;
-    apiOn<Session[]>(source.node, "/api/control/sessions").then(setSessions).catch(() => {});
+    const controller = new AbortController();
+    setSessions([]);
+    apiOn<Session[]>(source.node, "/api/control/sessions", { signal: controller.signal }).then(rows => {
+      if (!controller.signal.aborted) setSessions(rows);
+    }).catch(() => {});
+    return () => controller.abort();
   }, [ov?.fleetDir, source?.node]);
 
   const repos: Repo[] = useMemo(() => unionByNode(repoQuery.results, (r) => r.path), [repoQuery.results]);
@@ -39,11 +54,21 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
   const showUnassigned = selected === UNASSIGNED;
   const current: Project | undefined = showUnassigned ? undefined : (selected ? projects.find((p) => p.slug === selected) : projects[0]);
   useEffect(() => { if (!selected && current) updateParams({ p: current.slug }, "replace"); }, [selected, current?.slug]);
-  useRouteTitle(ov && selected && !showUnassigned && !current ? "Project not found" : current ? `${current.name} · Projects` : undefined);
   const parent = useMemo(() => (current?.parent ? projects.find((p) => p.slug === current.parent) : undefined), [projects, current]);
   // Every indexed checkout on any machine that no project claims: the long tail Eric still thinks of as projects.
   const unassigned = useMemo(() => unclaimed(projects, repos), [repos, projects]);
   const unassignedShown = useMemo(() => { const q = repoQ.trim().toLowerCase(); return q ? unassigned.filter((r) => r.path.toLowerCase().includes(q) || r.nodeName.toLowerCase().includes(q)) : unassigned; }, [unassigned, repoQ]);
+  const page = Number(params.get("page") || 1);
+  const pages = Math.max(1, Math.ceil(unassignedShown.length / REPOS_PER_PAGE));
+  const offset = (page - 1) * REPOS_PER_PAGE;
+  const rows = unassignedShown.slice(offset, offset + REPOS_PER_PAGE);
+  const partial = health.some(machine => machine.state === "error" || machine.state === "offline" || machine.state === "stale");
+  const missingPage = !repoQuery.loading && page > pages;
+  const pageHref = (next: number) => routeHash("projects", { p: UNASSIGNED, ...(repoQ && {q: repoQ}), ...(next > 1 && {page: String(next)}) });
+  const listTitle = [missingPage ? partial ? "Page unavailable" : "Page not found" : page > 1 ? `Page ${page}` : "",
+    repoQ, "Unassigned repos", "Projects"].filter(Boolean).join(" · ");
+  useRouteTitle(!ov && err ? "Projects unavailable" : showUnassigned ? listTitle :
+    ov && selected && !current ? "Project not found" : current ? `${current.name} · Projects` : undefined);
   const children = useMemo(() => (current ? projects.filter((p) => p.parent === current.slug) : []), [projects, current]);
   const projRepos = useMemo(() => (current ? groupByNode(checkoutsFor(current, repos)) : []), [repos, current]);
   const projRepoCount = projRepos.reduce((n, g) => n + g.rows.length, 0);
@@ -83,7 +108,7 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
           </div>
         </header>
         {ov && selected && !showUnassigned && !current && <p role="alert" className="p-4">Project not found: {selected}</p>}
-        {err && !ov && <div className="mt-6 hud-card p-6 text-sm text-zinc-400">{err}</div>}
+        {err && !ov && <div role="alert" className="mt-6 hud-card p-6 text-sm text-zinc-400">{err} <button className="underline" onClick={refreshOverview}>Retry projects</button></div>}
         {ov && (
           <div className="mt-5 grid gap-4 md:grid-cols-[260px_1fr]">
             <nav className="hud-card p-2" data-testid="project-tree">
@@ -119,18 +144,27 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                   right={<input value={repoQ} onChange={(e) => setRepoQ(e.target.value)} placeholder="filter (path or machine)" data-testid="unassigned-filter" className="w-44 rounded-sm border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 outline-none focus:border-sky-500/60" />}
                 >
                   <p className="pb-2 text-[11px] text-zinc-500">Every git checkout a daemon indexed that no Deck project lists in its <span className="font-mono">repos</span>. Add a project file under <span className="font-mono">Deck/projects/</span> to claim one; or just start a session in it.</p>
-                  {unassignedShown.length === 0 && <Empty>{repos.length ? "Everything belongs to a project." : repoQuery.loading ? "Asking every machine…" : "No repos indexed yet."}</Empty>}
-                  {unassignedShown.slice(0, 300).map((r) => (
+                  {(pages > 1 || page > 1) && <nav aria-label="Repository pages" className="flex flex-wrap items-center gap-x-4 text-xs text-zinc-400">
+                    {page > 1 && <a className="inline-flex min-h-11 items-center text-sky-400 hover:underline" href={pageHref(missingPage ? 1 : page - 1)}>{missingPage ? "First page" : "Previous page"}</a>}
+                    <span>{missingPage || page > pages ? `Page ${page}` : `Page ${page} of ${pages}`}</span>
+                    {page < pages && <a className="inline-flex min-h-11 items-center text-sky-400 hover:underline" href={pageHref(page + 1)}>Next page</a>}
+                  </nav>}
+                  {!rows.length && (missingPage ? <div role="alert" className="py-2 text-xs text-zinc-400">
+                    {partial ? "This page is outside the results from the machines that answered." : "This page is outside the repository list."}
+                    {" "}<button className="min-h-11 text-sky-400 underline" onClick={repoQuery.refresh}>Retry repositories</button>
+                  </div> : <Empty>{repoQuery.loading ? "Reading repositories…" : repoQ ? "No matching repositories on the reporting machines." :
+                    partial ? "No unassigned repositories on the reporting machines." : repos.length ? "Everything belongs to a project." : "No repos indexed yet."}</Empty>)}
+                  {rows.map((r) => (
                     <Row key={`${r.node}:${r.path}`} data-testid="unassigned-row">
                       <NodeTag name={r.nodeName} self={r.node === ""} />
-                      <span className="w-56 truncate font-mono text-[11px] text-zinc-200" title={r.path}>{r.path.replace(/^.*\/Code\//, "")}</span>
+                      <a className="min-w-0 w-56 truncate font-mono text-[11px] text-zinc-200 hover:text-sky-400 hover:underline" title={r.path}
+                        href={routeHash("files", { path: r.path, ...(r.node && { node: r.node }) })}>{r.path.replace(/^.*\/Code\//, "")}</a>
                       <span className="hidden w-32 truncate text-[11px] text-zinc-400 sm:inline">{r.head_branch ?? "detached"}</span>
                       <span className="hidden min-w-0 flex-1 truncate text-[11px] text-zinc-500 md:inline">{r.dirty_files ? `${r.dirty_files} modified · ` : ""}{r.untracked_files ? `${r.untracked_files} untracked · ` : ""}{r.ahead ? `${r.ahead} local-only · ` : ""}{fmtAgo(r.last_commit_at)}</span>
                       <span className={`ml-auto rounded px-1.5 py-0.5 text-[9px] uppercase ${r.risk === "safe" ? "bg-emerald-500/15 text-emerald-400" : r.risk === "attention" ? "bg-amber-500/15 text-amber-400" : "bg-red-500/15 text-red-400"}`}>{r.risk}</span>
                       <button onClick={() => openTerminal({ node: r.node, nodeName: r.nodeName, cwd: r.path, title: `sh ${r.path.split("/").pop()}` })} className="shrink-0 rounded border border-sky-500/30 px-2 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/10" title={`open a shell session here on ${r.nodeName}`}>Session</button>
                     </Row>
                   ))}
-                  {unassignedShown.length > 300 && <div className="pt-2 text-[10px] text-zinc-600">showing 300; narrow the filter</div>}
                 </Panel>
               </section>
             )}

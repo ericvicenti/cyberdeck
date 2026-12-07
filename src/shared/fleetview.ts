@@ -55,8 +55,11 @@ export function checkoutsFor<T extends { path: string }>(project: { repos: strin
 }
 
 /** Checkouts no project claims, newest commit first. */
-export function unclaimed<T extends { path: string; last_commit_at: number | null }>(projects: { repos: string[] }[], repos: T[]): T[] {
-  return repos.filter((r) => !projects.some((p) => p.repos.some((g) => globMatches(g, r.path)))).sort((a, b) => (b.last_commit_at ?? 0) - (a.last_commit_at ?? 0));
+export function unclaimed<T extends { node?: string; path: string; last_commit_at: number | null }>(projects: { repos: string[] }[], repos: T[]): T[] {
+  const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  return repos.filter((r) => !projects.some((p) => p.repos.some((g) => globMatches(g, r.path))))
+    .sort((a, b) => (b.last_commit_at ?? 0) - (a.last_commit_at ?? 0) ||
+      compare(a.node ?? "", b.node ?? "") || compare(a.path, b.path));
 }
 
 export type NodeHealth = { node: NodeRef; state: "ok" | "stale" | "error" | "offline" | "loading"; error: string | null };
