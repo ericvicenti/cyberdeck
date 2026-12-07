@@ -164,7 +164,7 @@ const readActions = new Set(["ListAgents","GetAgent","GetSession","ReadSessionAt
 const ok = (value: unknown) => new Response(cbor.encode(value) as unknown as BodyInit,{headers:{"content-type":"application/cbor"}});
 const fail = (status: number, message: string) => new Response(cbor.encode({_:"Error",message}) as unknown as BodyInit,{status,headers:{"content-type":"application/cbor"}});
 const agent = (id: string, node: string) => ({id,account:inlineShared ? sharedOwner : account,...(inlineShared ? {accessRole:"writer"} : {}),definition:{name:renamed || `${node} ${id === "beta" ? "Beta assistant" : "Alpha assistant"}`,systemPrompt:"Fixture",model:"fixture",modelProvider:"fixture",mcpServers:[]},stateDir:"",status:"idle",createdAt:1,updatedAt:2});
-const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(["plan-only","plan-archive","plan-live"].includes(id) ? {plan: id !== "plan-only" && archiveReplaced ? replacementPlan : sessionChecklist} : {}),...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
+const session = (id: string, node: string) => ({id,account:id==="inline" && inlineShared ? sharedOwner : account,agentId:"alpha",title:id === "untitled" ? "" : `${node} ${id === "two" ? "Second conversation" : id === "older" ? "Older conversation" : "First conversation"}`,status:"idle",createdAt:1,updatedAt:2,...(["plan-only","plan-archive","plan-live","plan-window"].includes(id) ? {plan: id !== "plan-only" && archiveReplaced ? replacementPlan : sessionChecklist} : {}),...(childLists && ["one", "two"].includes(id) ? { childSessionCount: id === "one" ? 2 : 1 } : {})});
 const run = (id: string, node: string) => ({id,account,rootRunId:id,depth:0,kind:"workflow",origin:"user",title:`${node} Review navigation`,status:recordedLive && id === "failed-run" ? "running" : "succeeded",createdAt:1,updatedAt:2,finishedAt:2,...(id === "failed-run" ? { status: recordedLive ? "running" : "failed", error: { code: "FIXTURE_ERROR", message: "Recorded root failure", detail: { fixture: "root detail" }, stack: "Error: recorded failure\n at workflow.js:2" }, plan: { steps: [{ id: "child-step", label: "Recorded child step", status: "failed" }] }, sourceText: "// Recorded source\nthrow new Error('fixture');" } : {}),...(id === "activity" ? {sourceText:"// Recorded workflow fixture\nreturn 42;"} : {})});
 const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch(req,server) {
   const url=new URL(req.url),path=url.pathname;
@@ -333,7 +333,7 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
       const status = payloadStatus, malformed = malformedPayload;
       if (holdPayload) await new Promise<void>(r => pending.add(r));
       if (status !== 200) return fail(status, "Full payload read failed");
-      if (action.sessionId === "plan-archive" && action.seq === 7) {
+      if (["plan-archive","plan-window"].includes(action.sessionId) && action.seq === 7) {
         const event = archiveEvent(action.sessionId,archiveMismatch);
         if (malformed === "session") event.sessionId = "other-session";
         return ok({_: "GetSessionEventResponse", event});
@@ -361,7 +361,7 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
     switch(action._){
       case "GetAgent":return ok({_:"GetAgentResponse",agent:agent(id,node),sessionCount:0});
       case "GetSession": {
-       if(earlierWindow && ["contexts", "tools", "thinking", "handoffs"].includes(id)) {
+       if(id === "plan-window" || earlierWindow && ["contexts", "tools", "thinking", "handoffs"].includes(id)) {
         const current = session(id, node);
         const historicalMessage = (seq:number) => ({id:"archived-" + seq, seq, sessionId:id, createdAt:seq,
          event:{type:"message",role:"user",content:"Historical message " + seq,contextLines:["Historical context " + seq]}});
@@ -369,6 +369,10 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
         const row = (seq: number) => {
           // The result is recent, the call is on the previous page and the
           // first tool in its display group is one page further back.
+          if (id === "plan-window" && seq === 7) {
+            const full = archiveEvent(id);
+            return {...full, truncated:true, event:{...full.event, input:{}}};
+          }
           if (id === "tools") {
             if (seq === 100) return { ...historicalMessage(seq), event: {type:"tool_call", id:"first-call", name:"status", input:{}} };
             if (seq === 101 || seq === 201) return { ...rows[seq === 101 ? 1 : 2], seq, createdAt:seq };
@@ -4253,6 +4257,68 @@ for (const view of ["Seed", "Sessions"]) {
       archiveReplaced = false; archiveMismatch = false; payloadStatus = 200; malformedPayload = ""; holdPayload = false;
       for (const release of pending) release(); pending.clear();
     }
+  }),browserBudget);
+
+  test(`Seed paged checklist ${view} restores a compact historical call and canonicalizes in place`, () => fresh(async page => {
+    await page.goto(planSessionLink(view, "plan-window"));
+    const row = page.getByRole("link", {name:"Plan step: Check the draft"});
+    const deep = (await row.getAttribute("href"))!;
+    expect(deep).toMatch(/s[a-f0-9]{64}/);
+    const start = reads.length;
+    const length = await page.evaluate(() => history.length);
+    archiveReplaced = true;
+    try {
+      await row.click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText("Recorded plan update").waitFor();
+      await title(page, planTitle("Check the draft", "First conversation"));
+      const canonical = page.url();
+      expect(canonical).toMatch(/[a-f0-9]{64}\.7/);
+      expect(reads.slice(start).filter(r => r.action.beforeSeq).map(r => r.action.beforeSeq)).toEqual([201, 101]);
+      expect(await page.evaluate(() => history.length)).toBe(length + 1);
+      await page.goBack();
+      await dialog.waitFor({state:"hidden"});
+      await page.goForward();
+      await dialog.getByText("Step 2 of 2 · running").waitFor();
+      await page.reload();
+      await dialog.getByText("Recorded plan update").waitFor();
+      await fresh(async tab => {
+        await tab.goto(deep);
+        await tab.getByRole("dialog").getByText("Recorded plan update").waitFor();
+        expect(tab.url()).toBe(canonical);
+      });
+    } finally { archiveReplaced = false; }
+  }),browserBudget);
+
+  test(`Seed paged checklist ${view} retries denied and foreign reads and discards late results`, () => fresh(async page => {
+    await page.goto(planSessionLink(view, "plan-window"));
+    const original = (await page.getByRole("link", {name:"Plan step: Check the draft"}).getAttribute("href"))!;
+    earlierStatus = 403;
+    await page.goto(original);
+    await title(page, "Access denied · Seed · Peer B · Cyberdeck");
+    expect(page.url()).toBe(original);
+    const length = await page.evaluate(() => history.length);
+    earlierStatus = 200;
+    malformedPayload = "session";
+    const retry = page.getByRole("dialog").getByRole("button", {name:"Retry"});
+    await retry.click();
+    await title(page, "Plan step unavailable · Seed · Peer B · Cyberdeck");
+    expect(page.url()).toBe(original);
+    malformedPayload = "";
+    await retry.click();
+    await page.getByRole("dialog").getByText("Recorded plan update").waitFor();
+    expect(await page.evaluate(() => history.length)).toBe(length);
+    await page.goto("about:blank");
+    earlierHold = true;
+    await page.goto(original);
+    await waitInlineFixture(() => pending.size > 0);
+    const next = href("session/two", "peer-a");
+    await page.evaluate(link => location.hash = new URL(link).hash, next);
+    earlierHold = false;
+    for (const release of pending) release(); pending.clear();
+    await title(page, "peer-a Second conversation · Seed session · Peer A · Cyberdeck");
+    expect(selectedPath(page.url())).toBe("session/two");
+    expect(new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("node")).toBe("peer-a");
   }),browserBudget);
 
   test(`Seed legacy plan ${view} rejects a different live checklist and malformed references`, () => fresh(async page => {

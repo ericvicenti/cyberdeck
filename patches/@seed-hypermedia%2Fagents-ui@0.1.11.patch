@@ -1,5 +1,5 @@
 diff --git a/chunks/index-ZHWGA37c.js b/chunks/index-ZHWGA37c.js
-index 46d2a63..bcc555e 100644
+index 46d2a63..bb576fe 100644
 --- a/chunks/index-ZHWGA37c.js
 +++ b/chunks/index-ZHWGA37c.js
 @@ -1,3 +1,5 @@
@@ -134,7 +134,7 @@ index 46d2a63..bcc555e 100644
 +  return value ? ["workflow-error=" + encodeURIComponent(value)] : [];
 +}
 +function seedValidPlanRef(value) {
-+  return typeof value === "string" && /^[a-f0-9]{64}(?:\.[1-9]\d{0,15})?$/.test(value) &&
++  return typeof value === "string" && /^(?:s[a-f0-9]{64}|[a-f0-9]{64}(?:\.[1-9]\d{0,15})?)$/.test(value) &&
 +    (!value.includes(".") || Number.isSafeInteger(Number(value.split(".")[1])));
 +}
 +function seedSessionPanel(params) {
@@ -579,7 +579,7 @@ index 46d2a63..bcc555e 100644
  }
  function cMe(e, t) {
    return ft({
-@@ -71648,19 +71885,104 @@ function yMe(e, t) {
+@@ -71648,19 +71885,112 @@ function yMe(e, t) {
      }
    });
  }
@@ -609,6 +609,24 @@ index 46d2a63..bcc555e 100644
 +  }
 +  return needsBoundary;
 +}
++function invalidTranscriptPage() {
++  return Object.assign(new Error("The server returned an invalid transcript page."), { status: 502 });
++}
++async function seedReadEarlierPage(serverUrl, accountUid, session, before, seen, signal) {
++  const sessionId = session.id;
++  const response = await Be({ serverUrl, accountUid, action: { _: "GetSession", sessionId, beforeSeq: before, limit: 100 } });
++  signal.throwIfAborted();
++  if (response._ !== "GetSessionResponse" || response.session?.id !== sessionId || response.session?.account !== session.account
++      || response.session?.agentId !== session.agentId || !Array.isArray(response.events) || response.events.length > 100
++      || response.hasMoreBefore != null && typeof response.hasMoreBefore !== "boolean") throw invalidTranscriptPage();
++  let last = 0;
++  for (const row of response.events) {
++    if (!validSeedEvent(row, sessionId) || row.seq <= last || row.seq >= before || seen.has(row.id)) throw invalidTranscriptPage();
++    last = row.seq; seen.add(row.id);
++  }
++  if (response.hasMoreBefore && !(response.events[0]?.seq > 1)) throw invalidTranscriptPage();
++  return response;
++}
 +function useSeedEarlierMessage(serverUrl, accountUid, sessionId, current, route) {
 +  const host = T8e(), tail = current?.events;
 +  const cursor = tail?.[0]?.seq;
@@ -622,23 +640,13 @@ index 46d2a63..bcc555e 100644
 +    queryKey: ["agents", "earlier-message", host.serverUrl, serverUrl, accountUid, sessionId, current?.session.account, current?.session.agentId, targets, cursor, [...remaining], needsBoundary],
 +    enabled, staleTime: Infinity, retry: false,
 +    queryFn: async ({ signal }) => {
-+      const invalid = () => Object.assign(new Error("The server returned an invalid transcript page."), { status: 502 });
 +      let before = cursor, boundary = needsBoundary;
 +      const missing = new Set(remaining);
 +      const pages = [], seen = new Set(tail.map(row => row.id));
 +      let hasSelectedResult = false;
-+      if (!Number.isSafeInteger(before) || before <= 1) throw invalid();
++      if (!Number.isSafeInteger(before) || before <= 1) throw invalidTranscriptPage();
 +      while (!signal.aborted) {
-+        const response = await Be({ serverUrl, accountUid, action: { _: "GetSession", sessionId, beforeSeq: before, limit: 100 } });
-+        signal.throwIfAborted();
-+        if (response._ !== "GetSessionResponse" || response.session?.id !== sessionId || response.session?.account !== current.session.account
-+            || response.session?.agentId !== current.session.agentId || !Array.isArray(response.events) || response.events.length > 100
-+            || response.hasMoreBefore != null && typeof response.hasMoreBefore !== "boolean") throw invalid();
-+        let last = 0;
-+        for (const row of response.events) {
-+          if (!validSeedEvent(row, sessionId) || row.seq <= last || row.seq >= before || seen.has(row.id)) throw invalid();
-+          last = row.seq; seen.add(row.id);
-+        }
++        const response = await seedReadEarlierPage(serverUrl, accountUid, current.session, before, seen, signal);
 +        pages.push(response.events);
 +        hasSelectedResult ||= response.events.some(({ event }) =>
 +          (event.type === "tool_result" || event.type === "tool_spawn") && remaining.has("call:" + event.toolCallId));
@@ -649,7 +657,7 @@ index 46d2a63..bcc555e 100644
 +            ? pages.reverse().flat() : [];
 +        }
 +        before = response.events[0]?.seq;
-+        if (!Number.isSafeInteger(before) || before <= 1) throw invalid();
++        if (!Number.isSafeInteger(before) || before <= 1) throw invalidTranscriptPage();
 +      }
 +      signal.throwIfAborted();
 +    }
@@ -686,7 +694,7 @@ index 46d2a63..bcc555e 100644
  }
  function vMe(e, t, n, r, i) {
    return qt({
-@@ -71671,7 +71993,7 @@ function vMe(e, t, n, r, i) {
+@@ -71671,7 +72001,7 @@ function vMe(e, t, n, r, i) {
          accountUid: t,
          action: { _: "GetSessionEvent", sessionId: n, seq: r }
        });
@@ -695,7 +703,7 @@ index 46d2a63..bcc555e 100644
        return s.event;
      },
      enabled: i && !!e && !!t && !!n && r !== void 0,
-@@ -71680,85 +72002,92 @@ function vMe(e, t, n, r, i) {
+@@ -71680,85 +72010,92 @@ function vMe(e, t, n, r, i) {
      useErrorBoundary: !1
    });
  }
@@ -863,7 +871,7 @@ index 46d2a63..bcc555e 100644
  function bMe(e, t, n, r) {
    const i = r?.enabled !== !1 && !!e && !!t && !!n;
    return qt({
-@@ -71766,30 +72095,51 @@ function bMe(e, t, n, r) {
+@@ -71766,30 +72103,51 @@ function bMe(e, t, n, r) {
      queryFn: async () => {
        if (!e || !t || !n) return [];
        const s = await Be({ serverUrl: e, accountUid: t, action: { _: "ListSessions", parentSessionId: n } });
@@ -921,7 +929,7 @@ index 46d2a63..bcc555e 100644
  }
  const IQ = ["succeeded", "failed", "canceled"];
  function K0(e, t, n) {
-@@ -71798,7 +72148,7 @@ function K0(e, t, n) {
+@@ -71798,7 +72156,7 @@ function K0(e, t, n) {
      queryFn: async () => {
        if (!e || !t || !n) return [];
        const r = await Be({ serverUrl: e, accountUid: t, action: { _: "ListRuns", sessionId: n } });
@@ -930,7 +938,7 @@ index 46d2a63..bcc555e 100644
        return r.runs;
      },
      enabled: !!e && !!t && !!n,
-@@ -71811,19 +72161,83 @@ function K0(e, t, n) {
+@@ -71811,19 +72169,83 @@ function K0(e, t, n) {
      useErrorBoundary: !1
    });
  }
@@ -1024,7 +1032,7 @@ index 46d2a63..bcc555e 100644
  }
  function jP(e, t) {
    return ft({
-@@ -71943,33 +72357,35 @@ async function TQ({
+@@ -71943,33 +72365,35 @@ async function TQ({
      ), l;
    }
  }
@@ -1087,7 +1095,7 @@ index 46d2a63..bcc555e 100644
  }
  function AMe(e) {
    let t = "";
-@@ -72044,31 +72460,58 @@ const XE = { text: "" };
+@@ -72044,31 +72468,58 @@ const XE = { text: "" };
  function SMe(e, t) {
    t._ === "connected" ? aI(e, t.connectedAt, "handshake") : t._ === "append" && "event" in t ? aI(e, t.event.createdAt, "event") : t._ === "append" && aI(e, t.createdAt, "event");
  }
@@ -1150,7 +1158,7 @@ index 46d2a63..bcc555e 100644
              console.warn("[agents/ws] ignored malformed message", {
                serverUrl: e,
                accountUid: t,
-@@ -72079,15 +72522,21 @@ function OQ(e, t, n, r, i) {
+@@ -72079,15 +72530,21 @@ function OQ(e, t, n, r, i) {
            }
          })();
        }), l.addEventListener("error", () => {
@@ -1174,7 +1182,7 @@ index 46d2a63..bcc555e 100644
  }
  function IMe(e, t, n, r) {
    if (!t?.startsWith("sessions/") || n !== t) return e;
-@@ -72167,10 +72616,11 @@ function TMe(e, t, n = EMe) {
+@@ -72167,10 +72624,11 @@ function TMe(e, t, n = EMe) {
    return r >= n && i !== -1 ? [...e.slice(0, i), ...e.slice(i + 1), t] : [...e, t];
  }
  function NMe(e, t, n) {
@@ -1189,7 +1197,7 @@ index 46d2a63..bcc555e 100644
      if (o._ === "change" && o.key.startsWith("runs/")) {
        const l = o.value;
        i((c) => ({ ...c, runs: { ...c.runs, [l.id]: l } })), Ie(["agents", "runs"]);
-@@ -72193,7 +72643,7 @@ function NMe(e, t, n) {
+@@ -72193,7 +72651,7 @@ function NMe(e, t, n) {
          activity: c.activity ? { ...d.activity, [l]: c.activity } : d.activity
        }));
      } else o._ === "error" && a("run subscription error", { message: o.message });
@@ -1198,7 +1206,7 @@ index 46d2a63..bcc555e 100644
  }
  function RQ(e, t, n) {
    Gt().setQueriesData({ queryKey: ["agents", "sessions", e, t] }, (r) => Array.isArray(r) ? r.filter((i) => i.session.id !== n) : r), Gt().setQueriesData(
-@@ -73292,10 +73742,29 @@ function $F(e) {
+@@ -73292,10 +73750,29 @@ function $F(e) {
      }
    ];
  }
@@ -1228,7 +1236,7 @@ index 46d2a63..bcc555e 100644
    async function s(o) {
      try {
        if ((await n.mutateAsync(o))._ !== "DeleteModelProviderResponse") throw new Error("Unexpected delete response");
-@@ -73310,7 +73779,9 @@ function KQ({
+@@ -73310,7 +73787,9 @@ function KQ({
        /* @__PURE__ */ f(wn, { children: "Model providers connect your agents to AI models like Claude, GPT, and Gemini. Add a provider to make its models available when configuring agents." })
      ] }),
      /* @__PURE__ */ A("div", { className: "grid gap-3", children: [
@@ -1239,7 +1247,7 @@ index 46d2a63..bcc555e 100644
          /* @__PURE__ */ A("div", { className: "flex items-center justify-between gap-3", children: [
            /* @__PURE__ */ A("div", { className: "flex items-center gap-3", children: [
              /* @__PURE__ */ f(My, { type: o.type, className: "text-muted-foreground size-5" }),
-@@ -73346,7 +73817,7 @@ function KQ({
+@@ -73346,7 +73825,7 @@ function KQ({
            ) : r.data?.subscriptionAuth === !0 ? /* @__PURE__ */ f(W, { size: "sm", color: "muted", children: "Subscription sign-in is only available from the desktop app. Sign in again there, or delete this provider and use an API key instead." }) : /* @__PURE__ */ f(W, { size: "sm", color: "muted", children: "This server no longer offers subscription sign-in. Delete this provider and use an API key instead." })
          ] }) : null
        ] }, o.id)),
@@ -1248,7 +1256,7 @@ index 46d2a63..bcc555e 100644
      ] }),
      /* @__PURE__ */ f("div", { className: "flex justify-end gap-2", children: /* @__PURE__ */ A(fe, { onClick: () => i.open(e), children: [
        /* @__PURE__ */ f(fr, { className: "size-4" }),
-@@ -73498,6 +73969,7 @@ function WQ({
+@@ -73498,6 +73977,7 @@ function WQ({
    input: e
  }) {
    const t = $P(e.serverUrl, e.selectedAccountId), n = qP(e.serverUrl, e.selectedAccountId), r = FDe(e.serverUrl, e.selectedAccountId), i = Or(), s = Qi(), o = _y(e.serverUrl, s.data), a = Ot(iBe), l = Ot(oBe, { isAlert: !0 }), [c, d] = ee({}), [u, h] = ee({}), [m, p] = ee(!1), [g, y] = ee(null), v = ge(null);
@@ -1256,7 +1264,7 @@ index 46d2a63..bcc555e 100644
    xe(() => {
      const I = {};
      for (const k of t.data || [])
-@@ -73563,7 +74035,9 @@ function WQ({
+@@ -73563,7 +74043,9 @@ function WQ({
        /* @__PURE__ */ f(wn, { children: "To give an agent access to write content, invite these accounts as collaborators on your spaces or documents." })
      ] }),
      /* @__PURE__ */ A("div", { className: "grid gap-3", children: [
@@ -1267,7 +1275,7 @@ index 46d2a63..bcc555e 100644
          aBe,
          {
            identity: I,
-@@ -73582,7 +74056,7 @@ function WQ({
+@@ -73582,7 +74064,7 @@ function WQ({
          },
          I.id
        )),
@@ -1276,7 +1284,7 @@ index 46d2a63..bcc555e 100644
      ] }),
      /* @__PURE__ */ A("div", { className: "flex justify-end gap-2", children: [
        /* @__PURE__ */ A(fe, { variant: "outline", onClick: () => p(!0), children: [
-@@ -74541,6 +75015,41 @@ function yBe(e) {
+@@ -74541,6 +75023,41 @@ function yBe(e) {
    if (e?.length)
      return e.some((t) => t.status === "error") ? "error" : e.some((t) => t.status === "streaming") ? "streaming" : "idle";
  }
@@ -1318,7 +1326,7 @@ index 46d2a63..bcc555e 100644
  function vBe({
    serverUrl: e,
    accountUid: t,
-@@ -74548,15 +75057,23 @@ function vBe({
+@@ -74548,15 +75065,23 @@ function vBe({
    childSessionCount: r,
    compact: i,
    selectedSessionId: s,
@@ -1344,7 +1352,7 @@ index 46d2a63..bcc555e 100644
          className: `text-muted-foreground hover:text-foreground flex items-center gap-1.5 self-start rounded px-1 py-0.5 max-sm:min-h-10 ${u}`,
          onClick: (h) => {
            h.stopPropagation(), l((m) => !m);
-@@ -74665,20 +75182,110 @@ function Jr(e) {
+@@ -74665,20 +75190,110 @@ function Jr(e) {
  function wBe(e) {
    return e === "failed" || e === "canceled" ? "error" : Tr(e) ? "idle" : "streaming";
  }
@@ -1460,7 +1468,7 @@ index 46d2a63..bcc555e 100644
        const o = i.parentRunId;
        if (!o) return !1;
        if (o === t) return !0;
-@@ -74769,6 +75376,20 @@ function SBe(e) {
+@@ -74769,6 +75384,20 @@ function SBe(e) {
    const t = /workflow\.js:(\d+)/.exec(e);
    return t ? Number(t[1]) : void 0;
  }
@@ -1481,7 +1489,7 @@ index 46d2a63..bcc555e 100644
  function c_({
    run: e,
    error: t,
-@@ -74776,18 +75397,54 @@ function c_({
+@@ -74776,18 +75405,54 @@ function c_({
    renderToolPart: r,
    onOpen: i
  }) {
@@ -1538,7 +1546,7 @@ index 46d2a63..bcc555e 100644
          className: "text-destructive hover:bg-destructive/10 min-w-0 flex-1 cursor-pointer truncate rounded px-0.5 text-left text-[10px] underline decoration-dotted underline-offset-2",
          onClick: (l) => l.stopPropagation(),
          onKeyDown: (l) => {
-@@ -74800,9 +75457,13 @@ function c_({
+@@ -74800,9 +75465,13 @@ function c_({
        _d,
        {
          align: "end",
@@ -1552,7 +1560,7 @@ index 46d2a63..bcc555e 100644
            /* @__PURE__ */ A("div", { className: "flex min-w-0 items-center justify-between gap-2", children: [
              /* @__PURE__ */ f("span", { className: "min-w-0 truncate text-xs font-medium", children: Jr(e) }),
              /* @__PURE__ */ f("span", { className: "text-destructive bg-destructive/10 flex-none rounded-full px-1.5 py-0.5 font-mono text-[10px]", children: t.code })
-@@ -74859,7 +75520,66 @@ function lK({ run: e, onCancel: t, pending: n }) {
+@@ -74859,7 +75528,71 @@ function lK({ run: e, onCancel: t, pending: n }) {
      }
    );
  }
@@ -1565,9 +1573,12 @@ index 46d2a63..bcc555e 100644
 +  const rows = plan.steps.map(step => withStatus ? [step.id, step.label, step.status] : [step.id, step.label]);
 +  return seedPlanHex(seedPlanSha256(new TextEncoder().encode(JSON.stringify([plan.title || "", rows]))));
 +}
++function seedPlanCall(row) {
++  return row?.event?.type === "tool_call" && ["plan", "update_plan"].includes(row.event.name);
++}
 +function seedPlanFromCall(row) {
-+  const event = row?.event;
-+  if (event?.type !== "tool_call" || !["plan", "update_plan"].includes(event.name)) return undefined;
++  if (!seedPlanCall(row)) return undefined;
++  const event = row.event;
 +  // Match the service's plan normalization, including legacy bare-string steps.
 +  const input = event.input;
 +  if (!Array.isArray(input?.steps) || !input.steps.length) return undefined;
@@ -1578,15 +1589,17 @@ index 46d2a63..bcc555e 100644
 +      label:typeof step.label === "string" ? step.label.slice(0, 200) : "Step " + (index + 1),
 +      status:["pending","running","done","failed","skipped"].includes(step.status) ? step.status : "pending"}))};
 +}
-+function seedLegacyPlanRef(plan, events, sessionId) {
++function seedLegacyPlanRef(plan, events, sessionId, hasMoreBefore) {
 +  if (!plan?.steps?.length || plan.ownerRunId) return undefined;
 +  const snapshot = seedPlanKey(plan, true);
 +  if (!snapshot) return undefined;
 +  for (let index = (events?.length || 0) - 1; index >= 0; index--) {
 +    const row = events[index];
-+    if (row?.sessionId === sessionId && Number.isSafeInteger(row.seq) && row.seq > 0 && seedPlanKey(seedPlanFromCall(row), true) === snapshot)
++    if (!row?.truncated && row?.sessionId === sessionId && Number.isSafeInteger(row.seq) && row.seq > 0 && seedPlanKey(seedPlanFromCall(row), true) === snapshot)
 +      return snapshot + "." + row.seq;
 +  }
++  // Compact plan calls and earlier pages can still identify this exact revision.
++  if (hasMoreBefore || events?.some(row => row.truncated && seedPlanCall(row))) return "s" + snapshot;
 +  return seedPlanKey(plan, false);
 +}
 +// A plan row belongs to its recorded run or to the current session checklist.
@@ -1619,7 +1632,7 @@ index 46d2a63..bcc555e 100644
    step: e,
    child: t,
    compact: n,
-@@ -74901,7 +75621,8 @@ function cK({
+@@ -74901,7 +75634,8 @@ function cK({
          onClick: c,
          children: y
        }
@@ -1629,7 +1642,7 @@ index 46d2a63..bcc555e 100644
      t && g && u ? /* @__PURE__ */ f(lK, { run: t, onCancel: u, pending: h }) : null
    ] });
  }
-@@ -74957,7 +75678,9 @@ function u_({
+@@ -74957,7 +75691,9 @@ function u_({
    onOpenSession: a,
    onCancelRun: l,
    cancelPending: c,
@@ -1640,7 +1653,7 @@ index 46d2a63..bcc555e 100644
  }) {
    const u = Tr(t.status), h = u ? "run-finished" : "live", m = qRe(), p = (T) => m({ runId: T.id, sessionId: T.sessionId, agentId: T.agentId, serverUrl: e }), g = (T) => T.sessionId && a ? () => a(T.sessionId, T.agentId) : void 0, { childrenByStep: y, unattachedChildren: v } = Ce(() => {
      const T = /* @__PURE__ */ new Map();
-@@ -74993,8 +75716,25 @@ function u_({
+@@ -74993,8 +75729,25 @@ function u_({
        onCancel: l ? () => l(T.id) : void 0,
        cancelPending: c
      }
@@ -1668,7 +1681,7 @@ index 46d2a63..bcc555e 100644
      r?.steps.length || v.length ? /* @__PURE__ */ A("div", { className: "flex min-w-0 flex-col gap-0.5", children: [
        (r?.steps ?? []).flatMap((T) => {
          const O = y.get(T.id) ?? [], M = O.length > 1, U = M ? void 0 : O[0], F = M ? O : [];
-@@ -75003,6 +75743,7 @@ function u_({
+@@ -75003,6 +75756,7 @@ function u_({
              cK,
              {
                step: T,
@@ -1676,7 +1689,7 @@ index 46d2a63..bcc555e 100644
                child: U,
                compact: o,
                settle: h,
-@@ -75023,12 +75764,14 @@ function u_({
+@@ -75023,12 +75777,14 @@ function u_({
        }),
        v.map((T) => /* @__PURE__ */ f(pe.Fragment, { children: k(T) }, T.id))
      ] }) : null,
@@ -1692,7 +1705,7 @@ index 46d2a63..bcc555e 100644
            className: "text-muted-foreground hover:text-foreground flex items-center gap-1 self-start text-[11px]",
            onClick: () => E(!C),
            children: [
-@@ -75038,7 +75781,7 @@ function u_({
+@@ -75038,7 +75794,7 @@ function u_({
            ]
          }
        ),
@@ -1701,7 +1714,7 @@ index 46d2a63..bcc555e 100644
      ] }) : null
    ] });
  }
-@@ -75114,9 +75857,16 @@ const uK = pe.memo(function({
+@@ -75114,9 +75870,16 @@ const uK = pe.memo(function({
    accountUid: s,
    agentId: o
  }) {
@@ -1721,7 +1734,7 @@ index 46d2a63..bcc555e 100644
    );
    return /* @__PURE__ */ f(CP.Provider, { value: p, children: /* @__PURE__ */ A("div", { className: "group/message my-1.5", "data-message-kind": c ? "system" : d ? "user" : "assistant", children: [
      c ? /* @__PURE__ */ f(
-@@ -75146,6 +75896,7 @@ const uK = pe.memo(function({
+@@ -75146,6 +75909,7 @@ const uK = pe.memo(function({
          rawMarkdownButton: u ? /* @__PURE__ */ f(_I, { onClick: () => l(!0) }) : null
        }
      ),
@@ -1729,7 +1742,7 @@ index 46d2a63..bcc555e 100644
      t.errorMessage ? /* @__PURE__ */ f(m_, { message: t.errorMessage, className: "mt-1" }) : null,
      u ? /* @__PURE__ */ f(ya, { open: a, onOpenChange: l, children: /* @__PURE__ */ A(va, { className: "w-full max-w-2xl", children: [
        /* @__PURE__ */ A(Ad, { children: [
-@@ -75309,8 +76060,18 @@ function _Be({
+@@ -75309,8 +76073,18 @@ function _Be({
    agentId: s,
    sessionId: o
  }) {
@@ -1750,7 +1763,7 @@ index 46d2a63..bcc555e 100644
      y.length ? /* @__PURE__ */ f("div", { children: y.map((x, w) => {
        const I = a ? oDe(x, e[e.indexOf(x) - 1]) : void 0;
        return /* @__PURE__ */ A(fT, { children: [
-@@ -75334,6 +76095,7 @@ function _Be({
+@@ -75334,6 +76108,7 @@ function _Be({
          type: "button",
          "aria-expanded": a,
          title: a ? "Hide tool calls" : "Show all tool calls",
@@ -1758,7 +1771,7 @@ index 46d2a63..bcc555e 100644
          onClick: () => l((x) => !x),
          className: "text-muted-foreground hover:text-foreground hover:bg-muted/60 my-2 flex w-full items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs select-none",
          children: [
-@@ -75366,7 +76128,7 @@ function OBe({ durationMs: e, first: t }) {
+@@ -75366,7 +76141,7 @@ function OBe({ durationMs: e, first: t }) {
    );
  }
  function RBe({ item: e }) {
@@ -1767,7 +1780,7 @@ index 46d2a63..bcc555e 100644
    return /* @__PURE__ */ A(
      "div",
      {
-@@ -75408,7 +76170,7 @@ function RBe({ item: e }) {
+@@ -75408,7 +76183,7 @@ function RBe({ item: e }) {
    );
  }
  function DBe({ item: e, serverUrl: t }) {
@@ -1776,7 +1789,7 @@ index 46d2a63..bcc555e 100644
    return /* @__PURE__ */ A(ze, { children: [
      /* @__PURE__ */ f(
        GRe,
-@@ -75424,9 +76186,10 @@ function DBe({ item: e, serverUrl: t }) {
+@@ -75424,9 +76199,10 @@ function DBe({ item: e, serverUrl: t }) {
  function MBe({
    item: e,
    open: t,
@@ -1789,7 +1802,7 @@ index 46d2a63..bcc555e 100644
    return /* @__PURE__ */ f(ya, { open: t, onOpenChange: n, children: /* @__PURE__ */ A(va, { className: "max-h-[85vh] w-[min(44rem,calc(100vw-2rem))]", children: [
      /* @__PURE__ */ A(Ad, { children: [
        /* @__PURE__ */ A(Ut, { children: [
-@@ -75451,11 +76214,13 @@ function MBe({
+@@ -75451,11 +76227,13 @@ function MBe({
        ] }) : null,
        /* @__PURE__ */ A("div", { className: "space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Call" }),
@@ -1805,7 +1818,7 @@ index 46d2a63..bcc555e 100644
        ] })
      ] })
    ] }) });
-@@ -75481,7 +76246,17 @@ function m_({
+@@ -75481,7 +76259,17 @@ function m_({
    );
  }
  function BBe(e, t) {
@@ -1824,7 +1837,7 @@ index 46d2a63..bcc555e 100644
    return Ce(() => !t.blocks?.length || Object.keys(i).length === 0 ? t.blocks : dK(t.blocks, i), [t.blocks, i]);
  }
  function dK(e, t) {
-@@ -75497,7 +76272,37 @@ function dK(e, t) {
+@@ -75497,7 +76285,37 @@ function dK(e, t) {
    });
  }
  function LBe({ lines: e }) {
@@ -1863,7 +1876,7 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ f(Pd, { asChild: !0, children: /* @__PURE__ */ A(
        "button",
        {
-@@ -75510,7 +76315,7 @@ function LBe({ lines: e }) {
+@@ -75510,7 +76328,7 @@ function LBe({ lines: e }) {
          ]
        }
      ) }),
@@ -1872,7 +1885,7 @@ index 46d2a63..bcc555e 100644
        /* @__PURE__ */ f("div", { className: "text-muted-foreground mb-2 text-xs font-medium", children: "Context shared with the agent" }),
        /* @__PURE__ */ f("pre", { className: "bg-muted max-h-64 overflow-auto rounded-md p-2 font-mono text-[11px] whitespace-pre-wrap", children: e.join(`
  `) })
-@@ -75688,17 +76493,472 @@ function qBe({ args: e }) {
+@@ -75688,17 +76506,521 @@ function qBe({ args: e }) {
      ] }, s.label)) })
    ] });
  }
@@ -2190,6 +2203,40 @@ index 46d2a63..bcc555e 100644
 +}
 +// Read only root metadata for the history dialog. The transcript keeps its
 +// own recent-card query, composer, subscriptions and current pinned run.
++async function seedFindPlanRecord(serverUrl, accountUid, current, ref, signal) {
++  const {session} = current;
++  const exact = ref.startsWith("s"), signature = exact ? ref.slice(1) : ref;
++  let page = current;
++  const seen = new Set();
++  let last = 0;
++  for (const row of current.events) {
++    if (row.seq <= last || seen.has(row.id)) throw invalidTranscriptPage();
++    last = row.seq;
++    seen.add(row.id);
++  }
++  while (true) {
++    signal.throwIfAborted();
++    for (let index = page.events.length - 1; index >= 0; index--) {
++      let row = page.events[index];
++      if (!seedPlanCall(row)) continue;
++      if (row.truncated) {
++        const response = await Be({serverUrl, accountUid, action:{_:"GetSessionEvent", sessionId:session.id, seq:row.seq}});
++        signal.throwIfAborted();
++        const full = response.event;
++        if (response._ !== "GetSessionEventResponse" || !validSeedEvent(full, session.id) || full.seq !== row.seq ||
++            full.id !== row.id || full.truncated || !seedPlanCall(full) || full.event.name !== row.event.name ||
++            full.event.id !== row.event.id) throw invalidTranscriptPage();
++        row = full;
++      }
++      const plan = seedPlanFromCall(row);
++      if (seedPlanKey(plan, exact) === signature) return {plan, seq:row.seq};
++    }
++    if (!page.hasMoreBefore) return {plan:null};
++    const before = page.events[0]?.seq;
++    if (!Number.isSafeInteger(before) || before <= 1) throw invalidTranscriptPage();
++    page = await seedReadEarlierPage(serverUrl, accountUid, session, before, seen, signal);
++  }
++}
 +function SeedPlanStep({serverUrl, accountUid, runRead, sessionRead}) {
 +  const route = Xye(), host = T8e(), navigate = nn();
 +  const session = sessionRead?.data?.session;
@@ -2198,16 +2245,31 @@ index 46d2a63..bcc555e 100644
 +  const ref = route.planRef;
 +  const [signature, entry] = (ref || "").split(".");
 +  const journal = vMe(serverUrl, accountUid, session?.id, Number(entry), !!session && !!entry && !requested);
-+  const read = runRead || (requested ? nested : entry ? journal : sessionRead);
 +  const run = runRead?.data || (requested ? nested.data : undefined);
 +  const live = run?.plan || (session?.plan?.ownerRunId === requested ? session?.plan : undefined);
-+  const plan = entry ? seedPlanFromCall(journal.data) : live;
++  const exact = ref?.startsWith("s");
++  const search = !!session && !!ref && !entry && !requested && (exact || seedPlanKey(live, false) !== ref);
++  const history = qt({
++    queryKey:["agents", "plan-record", host.serverUrl, serverUrl, accountUid, session?.account, session?.agentId,
++      session?.id, ref, sessionRead?.data?.events.at(-1)?.seq],
++    enabled:search, retry:false, staleTime:Infinity,
++    queryFn:({signal}) => seedFindPlanRecord(serverUrl, accountUid, sessionRead.data, ref, signal)
++  });
++  const read = runRead || (requested ? nested : entry ? journal : search ? history : sessionRead);
++  const plan = entry ? seedPlanFromCall(journal.data) : search && history.data?.plan ? history.data.plan : live;
++  const replace = nn("replace");
++  const selectedAddress = search && host.routeUrl?.(route);
++  xe(() => {
++    if (selectedAddress && history.data?.seq && !history.error && location.href === new URL(selectedAddress, location.href).href) {
++      replace({...route, planRef:seedPlanKey(history.data.plan, true) + "." + history.data.seq});
++    }
++  }, [search, history.data, history.error, selectedAddress, route, replace]);
 +  const owner = route.key === "agent-run" ? route.runId : route.sessionId;
 +  const path = JSON.stringify([route.key, requested || "", route.stepId, ref || ""]);
 +  let status = 0, message;
 +  if (requested && run && (!session?.account || run.account !== session.account || run.sessionId !== session.id)) {
 +    status = 404; message = "This run does not belong to the selected session.";
-+  } else if (ref && read.data && seedPlanKey(plan, !!entry) !== signature) {
++  } else if (ref && read.data && seedPlanKey(plan, !!entry || !!exact) !== (exact ? signature.slice(1) : signature)) {
 +    status = 404; message = entry ? "The recorded update does not match this checklist." : "The original checklist is no longer available in this session.";
 +  } else if (run?.plan?.ownerRunId && run.plan.ownerRunId !== run.id) {
 +    status = 502; message = "The recorded plan names a different owner.";
@@ -2220,7 +2282,7 @@ index 46d2a63..bcc555e 100644
 +  }
 +  const error = Ce(() => read.error || (status ? Object.assign(new Error(message), {status}) : undefined), [read.error, status, message]);
 +  const pending = !read.data && !error;
-+  const label = !error && (step?.label || step?.id);
++  const label = !pending && !error && (step?.label || step?.id);
 +  xe(() => {
 +    host.onReadOutcome?.({kind:"plan-step", owner, path, serverUrl, accountUid, pending, error, name:label});
 +  }, [host, owner, path, serverUrl, accountUid, pending, error, label]);
@@ -2348,7 +2410,7 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ A("div", { className: "grid min-h-0 gap-3", children: [
        /* @__PURE__ */ f(
          f_,
-@@ -75715,12 +76975,12 @@ function hK({
+@@ -75715,12 +77037,12 @@ function hK({
        /* @__PURE__ */ A("div", { className: "min-h-0 space-y-1", children: [
          /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[10px] font-medium tracking-[0.18em] uppercase", children: "Input" }),
          /* @__PURE__ */ f("pre", { className: "bg-muted max-h-48 overflow-auto rounded-xl p-3 text-[11px] whitespace-pre-wrap", children: ca(a) }),
@@ -2363,7 +2425,7 @@ index 46d2a63..bcc555e 100644
        ] })
      ] })
    ] }) });
-@@ -76339,11 +77599,28 @@ function f3e({
+@@ -76339,11 +77661,28 @@ function f3e({
    runId: n,
    seed: r
  }) {
@@ -2395,7 +2457,7 @@ index 46d2a63..bcc555e 100644
        u_,
        {
          serverUrl: e,
-@@ -76356,7 +77633,7 @@ function f3e({
+@@ -76356,7 +77695,7 @@ function f3e({
          onOpenSession: (h) => i({ sessionId: h, serverUrl: e }),
          renderToolPart: (h) => /* @__PURE__ */ f(Lg, { item: h, serverUrl: e, accountUid: t, agentId: d.agentId })
        }
@@ -2404,7 +2466,7 @@ index 46d2a63..bcc555e 100644
    ] }) : s.isLoading ? /* @__PURE__ */ f("div", { className: "text-muted-foreground text-[11px]", children: "Loading the child run…" }) : null;
  }
  function kK(e) {
-@@ -76389,7 +77666,7 @@ function Lg({
+@@ -76389,7 +77728,7 @@ function Lg({
    agentId: i,
    sessionId: s
  }) {
@@ -2413,7 +2475,7 @@ index 46d2a63..bcc555e 100644
      n,
      r,
      s,
-@@ -76399,10 +77676,20 @@ function Lg({
+@@ -76399,10 +77738,20 @@ function Lg({
      () => ({ serverUrl: n, accountUid: r, agentId: i, sessionId: s }),
      [n, r, i, s]
    ), z = w && t?.phase === "tool" && (t.toolCallId ? t.toolCallId === e.id : t.toolName === e.name) ? t : void 0, Y = z?.outputTail ? o3e(z.outputTail) : "";
@@ -2435,7 +2497,7 @@ index 46d2a63..bcc555e 100644
          className: Oe(
            "group/toolrow toolrow my-1.5 mr-6 rounded-lg border px-2 py-1.5 text-xs",
            // Consecutive tool rows batch into one block: zero gap at the seam, corners squared,
-@@ -76423,6 +77710,7 @@ function Lg({
+@@ -76423,6 +77772,7 @@ function Lg({
                    {
                      type: "button",
                      title: o ? "Hide tool details" : "Show tool details",
@@ -2443,7 +2505,7 @@ index 46d2a63..bcc555e 100644
                      "aria-expanded": o,
                      onClick: (J) => {
                        J.stopPropagation(), a((Q) => !Q);
-@@ -76486,7 +77774,7 @@ function Lg({
+@@ -76486,7 +77836,7 @@ function Lg({
              }
            ),
            !o && Y ? /* @__PURE__ */ f("pre", { className: "bg-background/60 text-foreground/80 mt-1.5 overflow-hidden rounded-md border p-2 font-mono text-[10px] leading-4 break-all whitespace-pre-wrap", children: Y }) : null,
@@ -2452,7 +2514,7 @@ index 46d2a63..bcc555e 100644
              e.isError && e.result ? /* @__PURE__ */ f("pre", { className: "border-destructive/30 bg-destructive/5 text-destructive max-h-48 overflow-auto rounded-md border p-2 text-[11px] whitespace-pre-wrap", children: e.result }) : null,
              kv(e.name) ? /* @__PURE__ */ f(c3e, { item: e, serverUrl: n, accountUid: r }) : y ? /* @__PURE__ */ f(l3e, { item: e, liveTail: z?.outputTail }) : e.name === "read" && T ? /* @__PURE__ */ f(ZBe, { item: e }) : F?.kind === "write-command" ? /* @__PURE__ */ f(n3e, { item: e }) : e.name === "write" && T ? /* @__PURE__ */ f(e3e, { item: e }) : /* @__PURE__ */ A(ze, { children: [
                E.map((J) => /* @__PURE__ */ A("div", { className: "space-y-1", children: [
-@@ -76503,7 +77791,7 @@ function Lg({
+@@ -76503,7 +77853,7 @@ function Lg({
        }
      ),
      /* @__PURE__ */ f(hK, { item: e, open: l, onOpenChange: c })
@@ -2461,7 +2523,7 @@ index 46d2a63..bcc555e 100644
  }
  function AK({
    item: e,
-@@ -76549,6 +77837,7 @@ function SK() {
+@@ -76549,6 +77899,7 @@ function SK() {
        g && (g.scrollTop = g.scrollHeight);
      });
    }, [u]);
@@ -2469,7 +2531,7 @@ index 46d2a63..bcc555e 100644
    return xe(() => {
      const g = e.current;
      if (!g || !t) return;
-@@ -76556,7 +77845,7 @@ function SK() {
+@@ -76556,7 +77907,7 @@ function SK() {
        a.current && (g.scrollTop = g.scrollHeight);
      });
      return y.observe(t), () => y.disconnect();
@@ -2478,21 +2540,21 @@ index 46d2a63..bcc555e 100644
  }
  const yw = " | ";
  function m3e(e) {
-@@ -77805,7 +79094,12 @@ const BK = {
+@@ -77805,7 +79156,12 @@ const BK = {
  function LK(e) {
    return e === "failed" ? "border-destructive/30 bg-destructive/10 text-destructive" : e === "succeeded" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : e === "canceled" ? "border-border bg-muted text-muted-foreground" : "border-primary/30 bg-primary/10 text-primary";
  }
 -function FK({
 +function FK(props) {
 +  const plan = props.sessionPlan;
-+  const legacy = Ce(() => ({plan, ref:seedLegacyPlanRef(plan, props.sessionEvents, props.sessionId)}), [plan, props.sessionEvents, props.sessionId]);
++  const legacy = Ce(() => ({plan, ref:seedLegacyPlanRef(plan, props.sessionEvents, props.sessionId, props.hasMoreBefore)}), [plan, props.sessionEvents, props.sessionId, props.hasMoreBefore]);
 +  return f(SeedLegacyPlan.Provider, {value:legacy, children:f(SeedPinnedRunCard, props)});
 +}
 +function SeedPinnedRunCard({
    serverUrl: e,
    accountUid: t,
    sessionId: n,
-@@ -77815,7 +79109,7 @@ function FK({
+@@ -77815,7 +79171,7 @@ function FK({
    onOpenSession: o,
    readOnly: a = !1
  }) {
@@ -2501,7 +2563,7 @@ index 46d2a63..bcc555e 100644
      e,
      t,
      u ? d.rootRunId : void 0,
-@@ -77837,21 +79131,29 @@ function FK({
+@@ -77837,21 +79193,29 @@ function FK({
          onOpenSession: o,
          onCancelRun: (x) => c.mutate(x),
          cancelPending: c.isPending,
@@ -2534,7 +2596,7 @@ index 46d2a63..bcc555e 100644
    return d ? (
      // Same shell as the pinned card: this IS that card, frozen where the run finished.
      /* @__PURE__ */ f("div", { className: "border-border bg-card mr-6 flex flex-col gap-2 rounded-lg border p-2.5", children: /* @__PURE__ */ f(
-@@ -77866,7 +79168,8 @@ function $K({
+@@ -77866,7 +79230,8 @@ function $K({
          onOpenSession: i,
          onCancelRun: (h) => o.mutate(h),
          cancelPending: o.isPending,
@@ -2544,7 +2606,7 @@ index 46d2a63..bcc555e 100644
        }
      ) })
    ) : s.isLoading ? /* @__PURE__ */ f("div", { className: "flex py-1", children: /* @__PURE__ */ f(b_, {}) }) : null;
-@@ -77876,15 +79179,31 @@ function UK({
+@@ -77876,15 +79241,31 @@ function UK({
    accountUid: t,
    run: n,
    childRuns: r,
@@ -2578,7 +2640,7 @@ index 46d2a63..bcc555e 100644
    const [h, m] = ee(!1), p = Tr(n.status), g = n.status === "waiting", y = i.progress[n.id], v = (n.usage?.total ?? 0) + (n.usage?.children?.total ?? 0), x = !!s?.steps.length && s.steps.every((T) => T.status === "done" || T.status === "failed" || T.status === "skipped"), w = u && (n.status === "succeeded" || x && n.status !== "failed" && n.status !== "canceled" && !g), I = !p && !w && !d, k = r.filter((T) => T.status === "failed" || T.status === "canceled").length, S = Ce(() => {
      const T = n.error?.callSeq;
      if (typeof T == "number")
-@@ -77908,11 +79227,16 @@ function UK({
+@@ -77908,11 +79289,16 @@ function UK({
        onOpenSession: a,
        onCancelRun: d ? void 0 : l,
        cancelPending: c,
@@ -2597,7 +2659,7 @@ index 46d2a63..bcc555e 100644
        I ? /* @__PURE__ */ f(ji, { className: "text-muted-foreground size-3.5 flex-none animate-spin" }) : null,
        /* @__PURE__ */ f("span", { className: "min-w-0 flex-1 truncate text-xs font-medium", title: E, children: E }),
        /* @__PURE__ */ A("span", { className: "flex flex-none items-center gap-1.5", children: [
-@@ -77970,7 +79294,7 @@ function UK({
+@@ -77970,7 +79356,7 @@ function UK({
          }
        ) }) : null
      ] }) : null,
@@ -2606,7 +2668,7 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ A("div", { className: "border-border flex items-center gap-2 border-t pt-1", children: [
        /* @__PURE__ */ f(
          "span",
-@@ -77987,7 +79311,7 @@ function UK({
+@@ -77987,7 +79373,7 @@ function UK({
          " tokens"
        ] }) : null
      ] })
@@ -2615,7 +2677,7 @@ index 46d2a63..bcc555e 100644
  }
  function N3e(e) {
    const t = e.entry, n = `${e.runId}:${e.seq}`;
-@@ -78014,11 +79338,52 @@ function N3e(e) {
+@@ -78014,11 +79400,52 @@ function N3e(e) {
      entry: e
    } : null;
  }
@@ -2673,7 +2735,7 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ A(
        "button",
        {
-@@ -78033,19 +79398,31 @@ function P3e({ journal: e }) {
+@@ -78033,19 +79460,31 @@ function P3e({ journal: e }) {
          ]
        }
      ),
@@ -2707,7 +2769,7 @@ index 46d2a63..bcc555e 100644
    return /* @__PURE__ */ A("div", { children: [
      /* @__PURE__ */ f(
        "button",
-@@ -78053,6 +79430,7 @@ function _3e({ line: e }) {
+@@ -78053,6 +79492,7 @@ function _3e({ line: e }) {
          type: "button",
          "aria-expanded": t,
          title: t ? "Hide full entry" : "Show full entry",
@@ -2715,7 +2777,7 @@ index 46d2a63..bcc555e 100644
          className: `hover:bg-muted block w-full truncate rounded px-0.5 text-left ${r}`,
          onClick: () => n((i) => !i),
          children: e.text
-@@ -78061,34 +79439,48 @@ function _3e({ line: e }) {
+@@ -78061,34 +79501,48 @@ function _3e({ line: e }) {
      t ? /* @__PURE__ */ f("pre", { className: "bg-background/80 my-0.5 max-h-40 overflow-auto rounded border p-1.5 whitespace-pre-wrap", children: JSON.stringify(e.entry.entry, null, 2) }) : null
    ] });
  }
@@ -2792,7 +2854,7 @@ index 46d2a63..bcc555e 100644
  }
  function qK({ children: e, compact: t }) {
    const n = ge(null), r = ge(null), [i, s] = ee({ top: !1, bottom: !1 }), o = it(() => {
-@@ -78143,8 +79535,8 @@ function D3e({ run: e, serverUrl: t }) {
+@@ -78143,8 +79597,8 @@ function D3e({ run: e, serverUrl: t }) {
      ) : null
    ] });
  }
@@ -2803,7 +2865,7 @@ index 46d2a63..bcc555e 100644
  }
  function JK(e) {
    const t = Aa(e.serverUrl, e.accountUid, e.agentId);
-@@ -78400,8 +79792,11 @@ function jK({
+@@ -78400,8 +79854,11 @@ function jK({
    onOpenTrigger: s,
    agentName: o,
    activity: a,
@@ -2816,7 +2878,7 @@ index 46d2a63..bcc555e 100644
    const c = e.title || "Untitled session", d = ga(new Date(e.updatedAt)), u = a ? /* @__PURE__ */ f(pw, { tone: a.tone, label: a.label, className: l ? "size-2" : void 0 }) : /* @__PURE__ */ f(gw, { status: e.status, className: l ? "size-2" : void 0 }), h = e.startedByTrigger ? /* @__PURE__ */ A(
      "button",
      {
-@@ -78415,13 +79810,14 @@ function jK({
+@@ -78415,13 +79872,14 @@ function jK({
          e.startedByTrigger.triggerName
        ]
      }
@@ -2833,7 +2895,7 @@ index 46d2a63..bcc555e 100644
        onOpenSession: i
      }
    ) }) : null;
-@@ -78507,13 +79903,18 @@ function x_({
+@@ -78507,13 +79965,18 @@ function x_({
    compact: l = !1,
    showAgentName: c = !0,
    readState: d,
@@ -2854,7 +2916,7 @@ index 46d2a63..bcc555e 100644
      y ? /* @__PURE__ */ f(W, { size: l ? "sm" : void 0, color: "muted", className: l ? "px-2 py-1" : void 0, children: "Loading sessions…" }) : null,
      o.map((v) => /* @__PURE__ */ f(
        On,
-@@ -78535,6 +79936,7 @@ function x_({
+@@ -78535,6 +79998,7 @@ function x_({
          serverUrl: v,
          accountUid: t,
          compact: l,
@@ -2862,7 +2924,7 @@ index 46d2a63..bcc555e 100644
          agentName: c ? w?.definition.name || x.agentId : void 0,
          activity: d ? LMe(x, v, d, w?.activity) : void 0,
          onOpen: (I) => g({ serverUrl: v, agentId: x.agentId, sessionId: x.id }, I),
-@@ -78549,6 +79951,7 @@ function x_({
+@@ -78549,6 +80013,7 @@ function x_({
        },
        `${v}:${x.id}`
      )) }),
@@ -2870,15 +2932,16 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ f("div", { ref: p, "aria-hidden": "true", className: "h-px" }),
      i && e.length ? /* @__PURE__ */ f(W, { size: "sm", color: "muted", className: "text-center", children: "Loading more…" }) : null
    ] });
-@@ -79236,6 +80639,7 @@ function q3e({
+@@ -79236,6 +80701,8 @@ function q3e({
          accountUid: t,
          sessionId: a,
          sessionPlan: c.data?.session.plan,
++        hasMoreBefore: c.data?.hasMoreBefore,
 +        sessionEvents: c.data?.events,
          frozenRunIds: R,
          readOnly: !k,
          onOpenSession: (ae, Pe) => s ? s(ae) : l({ key: "agent-session", agentId: Pe, sessionId: ae, serverUrl: o })
-@@ -85436,6 +86840,14 @@ function z5e({
+@@ -85436,6 +86903,14 @@ function z5e({
      G ? void 0 : k ?? void 0
    ), ye = m?.data?.totals, Ne = Ot(J5e), de = Ot(V5e), ce = ge(null), ae = ge(null), Pe = ge({ tree: l?.treeScrollTop ?? 0, file: l?.fileScrollTop ?? 0 }), He = ge(null), q = ge({ selectedPath: k, expandedDirs: c });
    q.current = { selectedPath: k, expandedDirs: c };
@@ -2893,7 +2956,7 @@ index 46d2a63..bcc555e 100644
    function N() {
      U5e(e, n, {
        selectedPath: q.current.selectedPath,
-@@ -86747,11 +88159,23 @@ function a$e({
+@@ -86747,11 +88222,23 @@ function a$e({
    triggerId: r,
    memoryPath: i
  }) {
@@ -2919,7 +2982,7 @@ index 46d2a63..bcc555e 100644
    const F = m.data?.agent.accessRole ?? "owner", B = tx(F), z = Ly(F), Y = F === "owner", [J, Q] = ee(""), [R, X] = ee(""), [re, L] = ee(""), [ie, ue] = ee(void 0), [le, G] = ee(void 0), [te, ye] = ee([]), Ne = FP(u, s, R, e), de = T.data?.find((Se) => Se.name === R)?.type, [ce, ae] = ee([]), [Pe, He] = ee(0), [q, N] = ee(!1), [_, H] = ee(!1), [V, se] = ee("idle"), [Z, De] = ee("idle"), rt = ge(0), ut = ge(0), oe = ge(null), be = ge(null), We = ge(null);
    xe(() => {
      n !== "sessions" || !u || _K(u, e, null);
-@@ -86947,11 +88371,14 @@ function a$e({
+@@ -86947,11 +88434,14 @@ function a$e({
              U.content,
              D.content,
              n === "sessions" ? /* @__PURE__ */ f("section", { className: "flex min-h-0 flex-1 flex-col", children: /* @__PURE__ */ A("div", { className: "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1", children: [
@@ -2935,7 +2998,7 @@ index 46d2a63..bcc555e 100644
                    serverUrl: u,
                    accountUid: s,
                    onOpen: (at) => l({ key: "agent-session", agentId: e, sessionId: Se.id, serverUrl: u }, at),
-@@ -86969,14 +88396,14 @@ function a$e({
+@@ -86969,14 +88459,14 @@ function a$e({
                  },
                  Se.id
                )),
@@ -2952,7 +3015,7 @@ index 46d2a63..bcc555e 100644
                    },
                    children: p.isFetchingNextPage ? "Loading…" : "Load more"
                  }
-@@ -88824,7 +90251,7 @@ function O$e() {
+@@ -88824,7 +90314,7 @@ function O$e() {
  }
  function R$e({ selectedAccountId: e }) {
    V0();
@@ -2961,7 +3024,7 @@ index 46d2a63..bcc555e 100644
      () => r.flatMap(
        (O, M) => (s[M]?.data || []).map((U) => ({ ...U, serverUrl: O }))
      ),
-@@ -88839,7 +90266,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88839,7 +90329,7 @@ function R$e({ selectedAccountId: e }) {
        (O) => !m.some((M) => M.serverUrl === O.serverUrl && M.id === O.agent.id)
      ),
      [m, g.agents]
@@ -2970,7 +3033,7 @@ index 46d2a63..bcc555e 100644
      const O = new Set(v.entries.map((U) => `${U.serverUrl}:${U.session.id}`)), M = g.sessions.filter((U) => !O.has(`${U.serverUrl}:${U.session.id}`));
      return M.length ? [...v.entries, ...M].sort((U, F) => F.session.updatedAt - U.session.updatedAt) : v.entries;
    }, [v.entries, g.sessions]), w = v.isLoading || g.isLoading && !x.length, I = Ce(
-@@ -88904,11 +90331,11 @@ function R$e({ selectedAccountId: e }) {
+@@ -88904,11 +90394,11 @@ function R$e({ selectedAccountId: e }) {
                            /* @__PURE__ */ f(u2, {}),
                            "Open Server"
                          ] }),
@@ -2984,7 +3047,7 @@ index 46d2a63..bcc555e 100644
                            /* @__PURE__ */ f(p2, {}),
                            "Providers"
                          ] })
-@@ -88944,8 +90371,6 @@ function R$e({ selectedAccountId: e }) {
+@@ -88944,8 +90434,6 @@ function R$e({ selectedAccountId: e }) {
              ] })
            ] }),
            r.map((O) => /* @__PURE__ */ f(B$e, { serverUrl: O, selectedAccountId: e }, O)),
@@ -2993,7 +3056,7 @@ index 46d2a63..bcc555e 100644
            d.content,
            u.content,
            p.length ? /* @__PURE__ */ A("section", { className: "flex flex-col gap-3", children: [
-@@ -88963,6 +90388,7 @@ function R$e({ selectedAccountId: e }) {
+@@ -88963,6 +90451,7 @@ function R$e({ selectedAccountId: e }) {
                `${O.serverUrl}:${O.agentId}`
              )) })
            ] }) : null,
@@ -3001,7 +3064,7 @@ index 46d2a63..bcc555e 100644
            D ? (
              // Nothing to list and nobody to talk to yet: the page's one job is getting a first agent.
              /* @__PURE__ */ f(
-@@ -88997,6 +90423,9 @@ function R$e({ selectedAccountId: e }) {
+@@ -88997,6 +90486,9 @@ function R$e({ selectedAccountId: e }) {
                  hasNextPage: v.hasNextPage,
                  isFetchingNextPage: v.isFetchingNextPage,
                  fetchNextPage: v.fetchNextPage,
@@ -3011,7 +3074,7 @@ index 46d2a63..bcc555e 100644
                  problems: E,
                  emptyText: r.length ? "No sessions yet. Start one below." : "No sessions yet."
                }
-@@ -89087,7 +90516,10 @@ function $$e({
+@@ -89087,7 +90579,10 @@ function $$e({
    routeAgentId: n,
    selectedAccountId: r
  }) {
@@ -3023,7 +3086,7 @@ index 46d2a63..bcc555e 100644
      const k = u?.error?.callSeq;
      if (!(!u || typeof k != "number"))
        return l_(d.journal.filter((S) => S.runId === u.id)).find(
-@@ -89103,7 +90535,33 @@ function $$e({
+@@ -89103,7 +90598,33 @@ function $$e({
        return k ? `${r_(k)} tokens` : null;
      })()
    ].filter(Boolean).join(" · ") : "";
@@ -3058,7 +3121,7 @@ index 46d2a63..bcc555e 100644
      /* @__PURE__ */ f(
        v_,
        {
-@@ -89170,6 +90628,12 @@ function $$e({
+@@ -89170,6 +90691,12 @@ function $$e({
            renderToolPart: w
          }
        ) }) : null,
@@ -3071,7 +3134,7 @@ index 46d2a63..bcc555e 100644
        /* @__PURE__ */ f(d_, { run: u, serverUrl: o, accountUid: r }),
        /* @__PURE__ */ f("section", { className: "border-border bg-card flex flex-col gap-2 rounded-lg border p-3", children: /* @__PURE__ */ f(
          u_,
-@@ -89180,16 +90644,18 @@ function $$e({
+@@ -89180,16 +90707,18 @@ function $$e({
            plan: u.plan,
            journal: d.journal,
            liveState: d,
@@ -3093,7 +3156,7 @@ index 46d2a63..bcc555e 100644
  }
  function U$e({ error: e, onRetry: t, retryPending: n }) {
    const r = si(e, { failed: "Couldn’t load this run" });
-@@ -89222,9 +90688,10 @@ function J$e() {
+@@ -89222,9 +90751,10 @@ function J$e() {
  }
  function H$e({ routeServerUrl: e, selectedAccountId: t }) {
    V0();
@@ -3106,7 +3169,7 @@ index 46d2a63..bcc555e 100644
      serverUrl: g.serverUrl,
      notice: si(g.error, { failed: "Couldn’t load sessions" }),
      refetch: g.refetch,
-@@ -89264,7 +90731,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89264,7 +90794,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -3115,7 +3178,7 @@ index 46d2a63..bcc555e 100644
                children: [
                  /* @__PURE__ */ f(Bz, { className: "size-4" }),
                  "Accounts"
-@@ -89276,7 +90743,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89276,7 +90806,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
              {
                variant: "outline",
                className: "max-sm:min-h-10",
@@ -3124,7 +3187,7 @@ index 46d2a63..bcc555e 100644
                children: [
                  /* @__PURE__ */ f(p2, { className: "size-4" }),
                  "Providers"
-@@ -89285,8 +90752,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89285,8 +90815,7 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            )
          ] })
        ] }),
@@ -3134,7 +3197,7 @@ index 46d2a63..bcc555e 100644
        l.content,
        s.isError ? /* @__PURE__ */ f(
          z$e,
-@@ -89308,6 +90774,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
+@@ -89308,6 +90837,9 @@ function H$e({ routeServerUrl: e, selectedAccountId: t }) {
            hasNextPage: d.hasNextPage,
            isFetchingNextPage: d.isFetchingNextPage,
            fetchNextPage: d.fetchNextPage,
@@ -3144,7 +3207,7 @@ index 46d2a63..bcc555e 100644
            problems: u,
            emptyText: s.data?.length ? "No sessions on this server yet. Start one below." : "No sessions on this server yet."
          }
-@@ -89330,9 +90799,13 @@ function j$e({
+@@ -89330,9 +90862,13 @@ function j$e({
    routeServerUrl: t,
    routeAgentId: n
  }) {
@@ -3161,7 +3224,7 @@ index 46d2a63..bcc555e 100644
    UQ(o, e, qQ(a.data?.events));
    const v = Zu(
      o,
-@@ -89345,37 +90818,57 @@ function j$e({
+@@ -89345,37 +90881,57 @@ function j$e({
      r,
      r ? `account/${r}` : void 0
    );
@@ -3228,7 +3291,7 @@ index 46d2a63..bcc555e 100644
      (Z) => i({ key: "agent-session", agentId: l, sessionId: Z, serverUrl: o }),
      [l, i, o]
    ), He = HV({
-@@ -89416,9 +90909,11 @@ function j$e({
+@@ -89416,9 +90972,11 @@ function j$e({
    }, [D, T, w]), xe(() => {
      E.resetToBottom();
    }, [e]), xe(() => {
@@ -3243,7 +3306,7 @@ index 46d2a63..bcc555e 100644
    function N() {
      if (!a.data) return;
      const Z = a.data.session;
-@@ -89531,13 +91026,19 @@ function j$e({
+@@ -89531,13 +91089,19 @@ function j$e({
              {
                align: "end",
                menuItems: [
@@ -3264,7 +3327,7 @@ index 46d2a63..bcc555e 100644
                      Z && (navigator.clipboard?.writeText(Z), we.success("Session URL copied"));
                    }
                  },
-@@ -89593,19 +91094,40 @@ function j$e({
+@@ -89593,19 +91157,40 @@ function j$e({
            "div",
            {
              ref: E.containerRef,
@@ -3307,7 +3370,7 @@ index 46d2a63..bcc555e 100644
                        serverUrl: o,
                        agentId: l,
                        accountUid: r,
-@@ -89620,7 +91142,7 @@ function j$e({
+@@ -89620,7 +91205,7 @@ function j$e({
                  Z.key
                )),
                x ? /* @__PURE__ */ f(K$e, { text: x }) : null,
@@ -3316,15 +3379,16 @@ index 46d2a63..bcc555e 100644
                  // Hidden while a thinking line or a pending tool row is showing its own live
                  // status, to avoid two spinners. A queued run, or one parked on children, has no
                  // live status anywhere else.
-@@ -89655,6 +91177,7 @@ function j$e({
+@@ -89655,6 +91240,8 @@ function j$e({
              accountUid: r,
              sessionId: e,
              sessionPlan: a.data.session.plan,
++            hasMoreBefore: a.data.hasMoreBefore,
 +            sessionEvents: a.data.events,
              frozenRunIds: U,
              readOnly: !B,
              onOpenSession: (Z, De) => i({ key: "agent-session", agentId: De, sessionId: Z, serverUrl: o })
-@@ -89765,6 +91288,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89765,6 +91352,8 @@ const K$e = pe.memo(function({ text: t }) {
    return /* @__PURE__ */ f(h_, { parts: n, isStreaming: !0 });
  }), G$e = pe.memo(function({
    row: t,
@@ -3333,7 +3397,7 @@ index 46d2a63..bcc555e 100644
    serverUrl: n,
    agentId: r,
    accountUid: i,
-@@ -89779,6 +91304,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89779,6 +91368,7 @@ const K$e = pe.memo(function({ text: t }) {
      {
        context: t.context,
        instructions: t.instructions,
@@ -3341,7 +3405,7 @@ index 46d2a63..bcc555e 100644
        serverUrl: n,
        agentId: r
      }
-@@ -89798,6 +91324,7 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89798,6 +91388,7 @@ const K$e = pe.memo(function({ text: t }) {
        serverUrl: n,
        accountUid: i,
        runId: t.run.id,
@@ -3349,7 +3413,7 @@ index 46d2a63..bcc555e 100644
        plan: t.plan,
        onOpenSession: c
      }
-@@ -89805,6 +91332,8 @@ const K$e = pe.memo(function({ text: t }) {
+@@ -89805,6 +91396,8 @@ const K$e = pe.memo(function({ text: t }) {
      KV,
      {
        id: "continuation-handoff",

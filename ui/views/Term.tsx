@@ -140,7 +140,7 @@ function NativeSeedSession({ id, node, params }: { id: string; node: string; par
   const selectedPanel = params.get("panel"), full = params.get("full");
   const attachmentId = params.get("attachment") || undefined;
   const step = params.get("step"), planRun = params.get("plan-run"), planRef = params.get("plan-ref");
-  const validPlanRef = planRef === null || (/^[a-f0-9]{64}(?:\.[1-9]\d{0,15})?$/.test(planRef) &&
+  const validPlanRef = planRef === null || (/^(?:s[a-f0-9]{64}|[a-f0-9]{64}(?:\.[1-9]\d{0,15})?)$/.test(planRef) &&
     (!planRef.includes(".") || Number.isSafeInteger(Number(planRef.split(".")[1]))));
   const validId = (id: string | null): id is string => !!id && id.length <= 512 && !/[\u0000-\u001f]/.test(id);
   const panel = selectedPanel === "plan" && validId(step) && (planRun === null || validId(planRun)) && validPlanRef ? "plan" : selectedPanel === "runs" ? "runs" : selectedPanel === "attachment" && eventId && /^[0-9a-f]{64}$/.test(attachmentId || "") ? "attachment" : selectedPanel === "prompt" ? "prompt" : (selectedPanel === "message" || selectedPanel === "context" || selectedPanel === "handoff") && eventId ? selectedPanel : selectedPanel === "tool" && toolId ? "tool" : undefined;
