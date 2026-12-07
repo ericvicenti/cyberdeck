@@ -4478,12 +4478,16 @@ test("Seed cursor history refuses repeated rows and mismatched cursors, and retr
 
 test("Seed cursor history stops requesting further pages after navigation away", () => fresh(async page => {
   cursorService = true; historyCount = 601; holdContinuation = true;
-  await page.goto(historyHref("Seed", 11));
-  await waitInlineFixture(() => reads.some(row => row.action._ === "ListRuns" && !!row.action.cursor));
-  await page.getByTestId("nav-controls").click(); await title(page, "Controls · Cyberdeck");
+  const start = reads.length;
+  await page.goto(server.url + "#/controls");
+  await title(page, "Controls · Cyberdeck");
+  await page.evaluate(link => location.hash = new URL(link).hash, historyHref("Seed", 11));
+  await page.getByRole("dialog").waitFor();
+  await waitInlineFixture(() => pending.size > 0 && reads.slice(start).some(row => row.action._ === "ListRuns" && !!row.action.cursor));
+  await page.goBack(); await title(page, "Controls · Cyberdeck");
   for (const release of pending) release(); pending.clear();
   await page.waitForTimeout(100);
-  expect(reads.some(row => row.action.cursor?.id === "history/399")).toBe(false);
+  expect(reads.slice(start).some(row => row.action.cursor?.id === "history/399")).toBe(false);
   expect(await page.title()).toBe("Controls · Cyberdeck");
 }), browserBudget);
 
