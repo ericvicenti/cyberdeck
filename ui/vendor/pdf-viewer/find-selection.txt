@@ -1,0 +1,16 @@
+  // Cyberdeck restores the selected occurrence directly when the page's text
+  // is ready. This uses the same highlight, scroll and Next/Previous machinery
+  // as the toolbar without replaying intermediate searches or page changes.
+  restoreNavigationMatch(pageIndex, matchIndex) {
+    if (this._dirtyMatch || this._findTimeout || !this._pageMatches[pageIndex]) {
+      return "pending";
+    }
+    if (matchIndex >= this._pageMatches[pageIndex].length) {
+      return "missing";
+    }
+    if (this._selected.pageIdx !== pageIndex || this._selected.matchIdx !== matchIndex) {
+      Object.assign(this._offset, { pageIdx: pageIndex, matchIdx: matchIndex, wrapped: false });
+      this.#updateMatch(true);
+    }
+    return "selected";
+  }

@@ -1,3 +1,4 @@
+import { originalControls } from "./original-pdf";
 import { useEffect } from "react";
 import { editorMedia } from "./editor-file";
 
@@ -86,6 +87,7 @@ export function readRoute(hash = location.hash): Route {
     const path = params.get("path") || "";
     const media = editorMedia(path);
     const finding = !!path && !media && params.get("panel") === "find";
+    const controls = media === "pdf" && params.get("original") === "1" ? originalControls(params) : [];
     const allowed = new Set(["path", "node", ...(media === "pdf" ? ["original", "page", "zoom", "rotate"] :
       finding ? ["panel", "q", "case", "regex", "word", "match"] : [])]);
     for (const key of new Set(params.keys())) {
@@ -93,6 +95,7 @@ export function readRoute(hash = location.hash): Route {
       if (allowed.has(key) && first) params.set(key, first);
       else params.delete(key);
     }
+    for (const [key, value] of controls) params.set(key, value);
     if (params.get("node") === "self") params.delete("node");
     for (const flag of ["case", "regex", "word"]) if (params.get(flag) !== "1") params.delete(flag);
     const match = params.get("match");

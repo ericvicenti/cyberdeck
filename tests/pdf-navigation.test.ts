@@ -225,7 +225,7 @@ test("password-protected PDFs retain the requested page, keep passwords out of U
   expect(await page.getByLabel("PDF password", { exact: true }).inputValue()).toBe(""); expect(errors).toEqual([]);
 });
 
-test("PDF original opens a shareable node/path link and hands authenticated bytes to the native viewer", async () => {
+test("PDF original opens a shareable node/path link and retains an authenticated browser-viewer handoff", async () => {
   await go("/guide.pdf", { node: "peer-a", page: "2", zoom: "125", rotate: "90" });
   await rendered(2);
   const link = page.getByRole("link", { name: "Open original" });
@@ -233,17 +233,17 @@ test("PDF original opens a shareable node/path link and hands authenticated byte
   expect(destination.pathname).toBe("/");
   expect(destination.search).toBe("");
   const query = new URLSearchParams(destination.hash.split("?")[1]);
-  expect(Object.fromEntries(query)).toEqual({ node: "peer-a", original: "1", page: "2", path: "/guide.pdf", zoom: "125" });
+  expect(Object.fromEntries(query)).toEqual({ node: "peer-a", original: "1", page: "2", path: "/guide.pdf", rotate:"90", zoom: "125" });
   const length = await page.evaluate(() => history.length);
   const opened = page.context().waitForEvent("page");
   await link.click();
   const original = await opened;
-  const object = original.locator("object[type='application/pdf']");
+  const object = original.getByRole("link",{name:"Open in browser viewer"});
   await object.waitFor({ state: "attached" });
-  const title = "guide.pdf · Original PDF · Peer A · Cyberdeck";
+  const title = "guide.pdf · Page 2 of 3 · Original PDF · Peer A · Cyberdeck";
   await original.waitForFunction(title => document.title === title, title);
   expect(original.url()).toBe(destination.href);
-  const src = (await object.getAttribute("data"))!;
+  const src = (await object.getAttribute("href"))!;
   expect(src.startsWith("blob:")).toBe(true);
   expect(new URLSearchParams(src.split("#")[1]).get("page")).toBe("2");
   expect(new URLSearchParams(src.split("#")[1]).get("zoom")).toBe("125");
@@ -254,7 +254,7 @@ test("PDF original opens a shareable node/path link and hands authenticated byte
   expect(contents).toEqual(["application/pdf", true]);
   expect(await original.evaluate(() => !!opener)).toBe(false);
   await original.reload(); await object.waitFor({ state: "attached" });
-  expect((await object.getAttribute("data"))!.split("#")[0]).not.toBe(src.split("#")[0]);
+  expect((await object.getAttribute("href"))!.split("#")[0]).not.toBe(src.split("#")[0]);
   expect(original.url()).toBe(destination.href);
   const fresh = await page.context().newPage(); await fresh.goto(destination.href);
   await fresh.waitForFunction(title => document.title === title, title);
@@ -265,20 +265,20 @@ test("PDF original opens a shareable node/path link and hands authenticated byte
   expect(mutations).toEqual([]); expect(errors).toEqual([]);
 });
 
-test("PDF original preserves its document and native viewer through Back/Forward, with separate preview state", async () => {
+test("PDF original preserves its full-document viewer through Back/Forward, with separate preview state", async () => {
   await go("/guide.pdf", { original: "1", page: "02", zoom: "fit", rotate: "90", unrelated: "remove" });
-  const native = page.getByTestId("pdf-original").locator("object");
-  await native.waitFor({ state: "attached" }); await title("guide.pdf · Original PDF · Cyberdeck");
-  expect(await param("page")).toBe("2"); expect(await param("rotate")).toBe(null); expect(await param("unrelated")).toBe(null);
-  const selected = page.url(), src = await native.getAttribute("data");
+  const native = page.getByTestId("pdf-original").locator("iframe");
+  await native.waitFor({ state: "attached" }); await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  expect(await param("page")).toBe("2"); expect(await param("rotate")).toBe("90"); expect(await param("unrelated")).toBe(null);
+  const selected = page.url(), src = await native.getAttribute("src");
   const length = await page.evaluate(() => history.length);
   await native.evaluate(el => el.setAttribute("data-same-document", "yes"));
   await page.getByRole("link", { name: "Return to preview" }).click();
   await rendered(2); await title("guide.pdf · Page 2 of 3 · PDF · Cyberdeck");
   expect(await page.evaluate(() => history.length)).toBe(length + 1);
-  await page.goBack(); await title("guide.pdf · Original PDF · Cyberdeck");
+  await page.goBack(); await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
   expect(page.url()).toBe(selected);
-  expect(await native.getAttribute("data")).toBe(src);
+  expect(await native.getAttribute("src")).toBe(src);
   expect(await native.getAttribute("data-same-document")).toBe("yes");
   await page.goForward(); await rendered(2);
   expect(requests.filter(r => r.path === "/guide.pdf")).toHaveLength(2);
@@ -292,7 +292,7 @@ for (const [file, expected] of [["missing-metadata", "PDF not found"], ["denied"
     await title(expectedTitle); const url=page.url();
     await page.reload(); await title(expectedTitle);
     expect(await page.getByTestId("pdf-original").getByRole("alert").textContent()).toContain(expected);
-    expect(await page.locator("object").count()).toBe(0);
+    expect(await page.locator("iframe[data-cyberdeck-pdf-viewer]").count()).toBe(0);
     await page.getByTestId("nav-services").click();await title("Services · Cyberdeck");
     await page.goBack();await title(expectedTitle);expect(page.url()).toBe(url);
     expect(errors).toEqual([]);expect(mutations).toEqual([]);
@@ -301,13 +301,13 @@ for (const [file, expected] of [["missing-metadata", "PDF not found"], ["denied"
 test("PDF original retries in place and late local authorization only locks the selected original", async () => {
   await go("/retry.pdf",{original:"1"});await title("retry.pdf · PDF unavailable · Cyberdeck");
   const url=page.url(), length=await page.evaluate(()=>history.length);retrySucceeds=true;
-  await page.getByRole("button",{name:"Retry original"}).click();await title("retry.pdf · Original PDF · Cyberdeck");
+  await page.getByRole("button",{name:"Retry original"}).click();await title("retry.pdf · Page 1 of 3 · Original PDF · Cyberdeck");
   expect(page.url()).toBe(url);expect(await page.evaluate(()=>history.length)).toBe(length);
   await visit(route("/slow-locked.pdf", {original:"1"}));await held(":/slow-locked.pdf");
   await page.getByTestId("nav-services").click();delayed.get(":/slow-locked.pdf")?.();
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=pdf-original] [role=alert]')].some(e=>e.textContent?.includes("denied")));
   await title("Services · Cyberdeck");await page.goBack();await title("Locked · Cyberdeck");
-  expect(await param("original")).toBe("1");expect(await page.locator("object").count()).toBe(0);
+  expect(await param("original")).toBe("1");expect(await page.locator("iframe[data-cyberdeck-pdf-viewer]").count()).toBe(0);
   expect(mutations).toEqual([]);expect(errors).toEqual([]);
 });
 
@@ -318,8 +318,170 @@ test("PDF original shared links stop at authentication in a fresh signed-out bro
   try {
     const tab = await fresh.newPage(); await tab.goto(href);
     await tab.waitForFunction(() => document.title === "Locked · Cyberdeck");
-    expect(tab.url()).toBe(href); expect(await tab.locator("object").count()).toBe(0);
+    expect(tab.url()).toBe(href); expect(await tab.locator("iframe[data-cyberdeck-pdf-viewer]").count()).toBe(0);
     expect(requests.at(-1)?.query).not.toContain("token");
     expect(requests.at(-1)?.authorization?.trim()).toBe("Bearer");
   } finally { await fresh.close(); }
+});
+
+test("PDF original toolbar shares page and zoom, restores form ownership and saves annotations", async () => {
+  await go("/guide.pdf", {node:"peer-a",original:"1",page:"2",zoom:"125"});
+  const frame = page.frameLocator("iframe[data-cyberdeck-pdf-viewer]");
+  const input = frame.locator('input[name="Fixture field"]');
+  await input.fill("Keep my unsaved form");
+  const shared = page.url(), count = await page.evaluate(() => history.length);
+  const number = frame.locator("#pageNumber");
+  await number.fill("3"); await number.press("Enter");
+  await title("guide.pdf · Page 3 of 3 · Original PDF · Peer A · Cyberdeck");
+  expect(await param("page")).toBe("3");
+  await frame.locator("#scaleSelect").selectOption("1.5");
+  await page.waitForFunction(()=>location.hash.includes("zoom=150"));
+  const changed=page.url();
+  expect(await page.evaluate(()=>history.length)).toBe(count+2);
+  await page.goBack(); await page.waitForFunction(()=>location.hash.includes("zoom=125"));
+  expect(await number.inputValue()).toBe("3");
+  await page.goBack(); await title("guide.pdf · Page 2 of 3 · Original PDF · Peer A · Cyberdeck");
+  expect(page.url()).toBe(shared);expect(await input.inputValue()).toBe("Keep my unsaved form");
+  const saved=await frame.locator("body").evaluate(async el=>{
+    const pdf=(el.ownerDocument.defaultView as any).PDFViewerApplication.pdfDocument;
+    const annots=await (await pdf.getPage(2)).getAnnotations();
+    const bytes=await pdf.saveDocument();
+    return {types:annots.map((a:any)=>a.subtype),containsForm:new TextDecoder("latin1").decode(bytes).includes("Keep my unsaved form")};
+  });
+  expect(saved.types.sort()).toEqual(["Text","Widget"]);expect(saved.containsForm).toBe(true);
+  await page.goForward();await page.goForward();await page.waitForURL(changed);
+  const fresh=await page.context().newPage();
+  try {
+    await fresh.goto(changed);await fresh.waitForFunction(()=>document.title.startsWith("guide.pdf · Page 3 of 3"));
+    expect(await fresh.frameLocator("iframe[data-cyberdeck-pdf-viewer]").locator("#scaleSelect").inputValue()).toBe("1.5");
+  } finally {await fresh.close();}
+  await page.reload();await title("guide.pdf · Page 3 of 3 · Original PDF · Peer A · Cyberdeck");
+  expect(await number.inputValue()).toBe("3");expect(await frame.locator("#scaleSelect").inputValue()).toBe("1.5");
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test("PDF original keeps out-of-range and password selections on the requested route", async () => {
+  await go("/guide.pdf",{original:"1",page:"99",zoom:"150"});
+  await title("guide.pdf · PDF page not found · Cyberdeck"); await page.getByText("Page 99 does not exist.",{exact:false}).waitFor();
+  expect(await param("page")).toBe("99");await page.getByRole("button",{name:"First page"}).click();
+  await title("guide.pdf · Page 1 of 3 · Original PDF · Cyberdeck");
+  await page.goBack();await title("guide.pdf · PDF page not found · Cyberdeck");
+  await go("/password.pdf",{original:"1",page:"2"});
+  await title("password.pdf · PDF password required · Cyberdeck");
+  const child=page.frameLocator('iframe[title="password.pdf"]');
+  await child.locator("#password").fill("fixture-password");await child.locator("#passwordSubmit").click();
+  await title("password.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  expect(page.url()).not.toContain("fixture-password");expect(mutations).toEqual([]);
+});
+
+test("PDF original remembers layout, sidebar and document properties across direct links and Back", async () => {
+  await go("/guide.pdf", {original:"1", page:"2", sidebar:"pages", scroll:"page", spread:"odd", properties:"1"});
+  const child = page.frameLocator('iframe[title="guide.pdf"]');
+  const dialog = child.locator("#documentPropertiesDialog");
+  await title("guide.pdf · Document properties · Page 1 of 3 · Original PDF · Cyberdeck");
+  await dialog.waitFor({state:"visible"});
+  expect(await child.locator("#fileNameField").textContent()).toBe("guide.pdf");
+  const controls = async () => child.locator("body").evaluate(el => {
+    const app = (el.ownerDocument.defaultView as any).PDFViewerApplication;
+    return [app.viewsManager.visibleView, app.pdfViewer.scrollMode, app.pdfViewer.spreadMode];
+  });
+  expect(await controls()).toEqual([1,3,1]);
+  expect(await param("page")).toBeNull();
+  const start = await page.evaluate(() => history.length);
+  await child.locator("#documentPropertiesClose").click();
+  await title("guide.pdf · Page 1 of 3 · Original PDF · Cyberdeck");
+  await child.locator("#viewsManagerToggleButton").click(); await page.waitForFunction(()=>!location.hash.includes("sidebar="));
+  expect(await page.evaluate(()=>history.length)).toBe(start+2);
+  await page.goBack(); await page.waitForFunction(()=>location.hash.includes("sidebar=pages"));
+  await page.goBack(); await dialog.waitFor();
+  await page.reload(); await dialog.waitFor(); expect(await controls()).toEqual([1,3,1]);
+  expect(mutations).toEqual([]); expect(errors).toEqual([]);
+});
+
+test("PDF original Find edits coalesce, retain search options and restore on fresh open", async () => {
+  await go("/guide.pdf", {original:"1"});
+  const child = page.frameLocator('iframe[title="guide.pdf"]'), input = child.locator("#findInput");
+  await title("guide.pdf · Page 1 of 3 · Original PDF · Cyberdeck");
+  const start = await page.evaluate(()=>history.length);
+  await child.locator("#viewFindButton").click(); await page.waitForFunction(()=>location.hash.includes("find="));
+  await input.pressSequentially("Navigation", {delay:45});
+  await page.waitForFunction(()=>location.hash.includes("find=Navigation"));
+  expect(await page.evaluate(()=>history.length)).toBe(start+2);
+  await child.locator('label[for="findMatchCase"]').click(); await page.waitForFunction(()=>location.hash.includes("caseSensitive=1"));
+  const shared=page.url();
+  await page.goBack(); await page.waitForFunction(()=>!location.hash.includes("caseSensitive="));
+  await page.goBack(); await page.waitForFunction(()=>new URLSearchParams(location.hash.split("?")[1]).get("find")==="");
+  expect(await input.inputValue()).toBe("");
+  const fresh=await page.context().newPage();
+  try {
+    await fresh.goto(shared); const frame=fresh.frameLocator('iframe[title="guide.pdf"]');
+    await frame.locator("#findInput").waitFor();
+    expect(await frame.locator("#findInput").inputValue()).toBe("Navigation");
+    expect(await frame.locator("#findMatchCase").isChecked()).toBe(true);
+    expect(await fresh.title()).toContain("Find");
+  } finally { await fresh.close(); }
+  expect(mutations).toEqual([]); expect(errors).toEqual([]);
+});
+
+test("PDF original keeps a new annotation through history and exports it from the viewer toolbar", async () => {
+  await go("/guide.pdf", {original:"1",page:"2",zoom:"100"});
+  await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  const child=page.frameLocator('iframe[title="guide.pdf"]');
+  await child.locator("#editorFreeTextButton").click();
+  const layer=child.locator('.page[data-page-number="2"] .annotationEditorLayer');
+  await layer.click({position:{x:120,y:150}});
+  const editor=layer.locator('[contenteditable="true"]').first();
+  await editor.fill("Independent fixture annotation");
+  await editor.press("Escape");
+  const number=child.locator("#pageNumber");
+  await number.fill("3"); await number.press("Enter");
+  await title("guide.pdf · Page 3 of 3 · Original PDF · Cyberdeck");
+  await page.goBack(); await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  const download=page.waitForEvent("download");
+  await child.locator("#downloadButton").click();
+  const saved=await download;
+  expect(saved.suggestedFilename()).toBe("guide.pdf");
+  const bytes=new Uint8Array(await Bun.file((await saved.path())!).arrayBuffer());
+  const annotation=await child.locator("body").evaluate(async (el,data) => {
+    const pdf=(el.ownerDocument.defaultView as any).pdfjsLib;
+    const load=pdf.getDocument({data:new Uint8Array(data)});
+    const clone=await load.promise;
+    try {
+      return (await (await clone.getPage(2)).getAnnotations()).find((a:any)=>a.subtype==="FreeText")?.contentsObj?.str;
+    } finally { await load.destroy(); }
+  },Array.from(bytes));
+  expect(annotation).toBe("Independent fixture annotation");
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
+});
+
+test("PDF original keeps a missing outline link and returns to the selected page", async () => {
+  await go("/guide.pdf",{original:"1",page:"2",sidebar:"outline"});
+  await title("guide.pdf · PDF outline unavailable · Cyberdeck");
+  expect(await param("sidebar")).toBe("outline");
+  await page.reload(); await title("guide.pdf · PDF outline unavailable · Cyberdeck");
+  await page.getByRole("button",{name:"Return to document"}).click();
+  await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  await page.goBack(); await title("guide.pdf · PDF outline unavailable · Cyberdeck");
+  expect(errors).toEqual([]);expect(mutations).toEqual([]);
+});
+
+test("PDF original links the exact Find occurrence and keeps missing matches recoverable", async () => {
+  await go("/guide.pdf",{original:"1",find:"Navigation",page:"2"});
+  const child=page.frameLocator('iframe[title="guide.pdf"]');
+  const selected=() => child.locator("body").evaluate(el=>(el.ownerDocument.defaultView as any).PDFViewerApplication.findController.selected);
+  await child.locator(".highlight.selected").waitFor();
+  expect(await selected()).toEqual({pageIdx:1,matchIdx:0});
+  await child.locator("#findNextButton").click(); await page.waitForFunction(()=>location.hash.includes("hit=2"));
+  const shared=page.url();
+  await page.goBack(); await page.waitForFunction(()=>!location.hash.includes("hit="));
+  expect(await selected()).toEqual({pageIdx:1,matchIdx:0});
+  await page.goForward();await page.waitForURL(shared); expect(await selected()).toEqual({pageIdx:1,matchIdx:1});
+  await page.reload();await child.locator(".highlight.selected").waitFor();
+  await page.waitForFunction(()=>((document.querySelector("iframe[data-cyberdeck-pdf-viewer]") as HTMLIFrameElement)?.contentWindow as any)?.PDFViewerApplication?.findController?.selected.matchIdx===1);
+  expect(await selected()).toEqual({pageIdx:1,matchIdx:1});
+  await go("/guide.pdf",{original:"1",find:"Navigation",page:"2",hit:"99"});
+  await title("guide.pdf · PDF match not found · Cyberdeck");
+  await page.getByRole("button",{name:"Return to search"}).click();
+  await title("guide.pdf · Find · Page 2 of 3 · Original PDF · Cyberdeck");
+  expect(mutations).toEqual([]);expect(errors).toEqual([]);
 });

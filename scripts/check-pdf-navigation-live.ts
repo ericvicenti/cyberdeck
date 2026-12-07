@@ -66,10 +66,38 @@ try {
   const opened = context.waitForEvent("page");
   await link.click();
   const original = await opened;
-  await original.waitForFunction(() => document.title === "navigation.pdf · Original PDF · Cyberdeck");
-  const native = original.locator("object[type='application/pdf']");
-  if (!(await native.getAttribute("data"))?.startsWith("blob:") || original.url() !== originalUrl.href) throw new Error("Original viewer differs");
-  await original.reload(); await native.waitFor({ state: "attached" });
+  await original.waitForFunction(() => document.title === "navigation.pdf · Page 3 of 3 · Original PDF · Cyberdeck");
+  const native = original.getByRole("link", {name:"Open in browser viewer"});
+  if (!(await native.getAttribute("href"))?.startsWith("blob:") || original.url() !== originalUrl.href) throw new Error("Original viewer differs");
+  const child = original.frameLocator('iframe[title="navigation.pdf"]');
+  const number = child.locator("#pageNumber");
+  const count = await original.evaluate(() => history.length);
+  await number.fill("2"); await number.press("Enter");
+  await original.waitForFunction(() => document.title === "navigation.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
+  await child.locator("#scaleSelect").selectOption("1.5");
+  await original.waitForFunction(() => location.hash.includes("zoom=150"));
+  const edited = original.url();
+  if (await original.evaluate(() => history.length) !== count + 2) throw new Error("Toolbar history differs");
+  const form = child.locator('input[name="Fixture field"]');
+  await form.fill("Private fixture draft");
+  await original.goBack(); await original.goBack();
+  await original.waitForFunction(() => document.title.includes("Page 3 of 3"));
+  await original.goForward(); await original.goForward();
+  await original.waitForURL(edited);
+  if (await form.inputValue() !== "Private fixture draft") throw new Error("Form owner changed");
+  await original.reload();
+  await original.waitForFunction(() => document.title.includes("Page 2 of 3"));
+  if (await number.inputValue() !== "2" || await child.locator("#scaleSelect").inputValue() !== "1.5") throw new Error("Reloaded toolbar differs");
+  if (process.env.CYBERDECK_TEST_ARTIFACTS) {
+    const dir = process.env.CYBERDECK_TEST_ARTIFACTS;
+    for (const [label, width, height] of [["desktop",1360,1000], ["phone",390,844]] as const) {
+      await original.setViewportSize({width,height});
+      for (const colorScheme of ["dark","light"] as const) {
+        await original.emulateMedia({colorScheme});
+        await original.screenshot({path:join(dir, `original-pdf-${label}-${colorScheme}.png`)});
+      }
+    }
+  }
   await original.close(); passed.push(stage); stage = "original requires the receiving browser's authentication";
   const signedOut = await browser.newContext();
   try {
@@ -78,7 +106,7 @@ try {
     const unauthenticated = await signedOut.newPage();
     await unauthenticated.goto(originalUrl.href);
     await unauthenticated.waitForFunction(() => document.title === "Locked · Cyberdeck");
-    if (unauthenticated.url() !== originalUrl.href || await unauthenticated.locator("object").count()) throw new Error("Signed-out boundary differs");
+    if (unauthenticated.url() !== originalUrl.href || await unauthenticated.locator("iframe[data-cyberdeck-pdf-viewer]").count()) throw new Error("Signed-out boundary differs");
   } finally { await signedOut.close(); }
   passed.push(stage); stage = "missing page";
   await page.getByLabel("PDF page", { exact: true }).fill("999"); await page.getByRole("button", { name: "Go", exact: true }).click();
