@@ -232,7 +232,8 @@ export async function readHardware(fresh = false): Promise<Pick<DiskMap, "drives
   if (hardware && !fresh && Date.now() - hardware.at < HARDWARE_TTL_MS) return hardware.value;
   let value: Pick<DiskMap, "drives" | "pools" | "network" | "smartReadable">;
   if (platform() === "darwin") {
-    const sp = await run(["system_profiler", "SPStorageDataType", "-json"], 30_000);
+    // launchd gives the daemon a PATH without /usr/sbin
+    const sp = await run([existsSync("/usr/sbin/system_profiler") ? "/usr/sbin/system_profiler" : "system_profiler", "SPStorageDataType", "-json"], 30_000);
     let json: unknown = null;
     try { json = JSON.parse(sp.out); } catch {}
     const net = await run(["df", "-Pk", "-T", "nfs,smbfs,afpfs"]);
