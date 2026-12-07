@@ -9,7 +9,7 @@ import { editorMedia } from "./editor-file";
 export interface Route { view: string; params: URLSearchParams }
 export const VIEW_NAMES: Record<string, string> = {
   desktop: "Desktop", seed: "Seed", fleet: "Home", decisions: "Decisions", controls: "Controls", applications: "Applications",
-  desk: "Desk", storage: "Storage", projects: "Projects", agents: "Agents", services: "Services", data: "Data",
+  desk: "Desk", storage: "Storage", disks: "Disks", projects: "Projects", agents: "Agents", services: "Services", data: "Data",
   files: "Files", edit: "Editor", term: "Sessions", cmux: "cmux", cloud: "Cloud", remote: "Screen remote",
 };
 

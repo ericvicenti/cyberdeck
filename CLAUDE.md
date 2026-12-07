@@ -38,6 +38,13 @@ use `bun` for everything.
   Limit resets: Codex credits are listed/spent through the official `codex app-server` (`src/daemon/codexrpc.ts`,
   routes `/api/usage/codex/resets|reset`, stub `tests/fixtures/codex/app-server.ts` via `CYBERDECK_CODEX_APP_SERVER`);
   Claude's is only granted to Claude Code, so the button opens a `claude '/limit-reset'` session.
+- Disks (`ui/views/Disks.tsx`, `#/disks`): every volume on every machine in one view: a treemap (area = capacity,
+  fill = how full), a "needs attention" list, then per machine each volume split into its biggest folders, ZFS pools by
+  disk group, and physical drives with SMART counters. Each node answers `GET /api/disks/map` (`src/daemon/drives.ts`:
+  pure parsers for `zpool list -vHp`, `zpool status -v`, `lsblk -J`, `smartctl -j`, `du -d 2`; hardware cached 30 min,
+  folder walks 24 h in `volume_breakdowns`); a node on an older build is shown from `/api/disks` alone. The rules the
+  view applies (treemap layout, findings, segments, drive health) are pure in `src/shared/diskview.ts`. The UI must not
+  import runtime code from `src/daemon/` (types only). Tests: `tests/drives.test.ts`.
 - **Fleet-first views, no page-wide machine selection** (`docs/FLEET.md` §7). `ui/lib/api.ts` addresses a node
   explicitly on every call (`api(path, { node })`, `apiOn`, `post(path, body, node)`, `rawUrl(path, params, node)`;
   `""` = the daemon serving the page, else `/api/nodes/:id/proxy/…`); `routeNode(params)` reads a view's own

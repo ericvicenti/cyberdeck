@@ -11,6 +11,7 @@ import { Controls } from "./views/Controls";
 import { ScreenRemote } from "./views/ScreenRemote";
 import { Home } from "./views/Home";
 import { Storage } from "./views/Storage";
+import { Disks } from "./views/Disks";
 import { Desk } from "./views/Desk";
 import { Projects } from "./views/Projects";
 import { Decisions } from "./views/Decisions";
@@ -40,6 +41,7 @@ const NAV = [
   { view: "seed", label: "Seed", icon: SeedIcon },
   { view: "agents", label: "Agents", icon: BotIcon },
   { view: "services", label: "Services", icon: PulseIcon },
+  { view: "disks", label: "Disks", icon: LayersIcon },
   { view: "data", label: "Data", icon: GitIcon },
   { view: "files", label: "Files", icon: FolderIcon },
   { view: "term", label: "Sessions", icon: TerminalIcon },
@@ -114,6 +116,7 @@ export function App() {
       {!knownRoute && <section className="p-6"><h1 className="text-xl">Page not found</h1><p className="my-3">No Cyberdeck view named “{route.view}”.</p><button onClick={() => navigate("fleet")}>Go home</button></section>}
       {route.view === "controls" && <Controls />}
       {route.view === "fleet" && <Home params={route.params} onLocked={lock} />}
+      {route.view === "disks" && <Disks params={route.params} onLocked={lock} />}
       {route.view === "storage" && <Storage params={route.params} onLocked={lock} />}
       {route.view === "decisions" && <Decisions params={route.params} onLocked={lock} />}
       {route.view === "projects" && <Projects params={route.params} onLocked={lock} />}

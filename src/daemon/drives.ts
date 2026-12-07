@@ -1,0 +1,324 @@
+// The Disks view's picture of one machine: what `df` cannot say.
+//
+//   - drives: every physical disk (model, serial, size), what it is used for (a pool, a mount, nothing)
+//     and its SMART counters. A drive can pass SMART's own verdict while sectors wait to be remapped
+//     (iris sdj, 2026-10), so the counters are reported, not only the verdict.
+//   - pools: each ZFS pool's top-level vdevs. A pool is only as safe as its least redundant vdev: one
+//     single-disk vdev means one dead disk loses the pool.
+//   - breakdowns: the biggest folders of each volume (two levels), from one low-priority `du` per volume
+//     in the daemon's shared du queue, kept for BREAKDOWN_TTL_MS. A walk that hits its time limit keeps
+//     the folders it finished and says it is partial.
+//
+// Everything here reads; nothing is written to any disk but the daemon's own sqlite cache.
+import type { Database } from "bun:sqlite";
+import { existsSync } from "fs";
+import { platform } from "os";
+import { lowPriority, serialDu } from "./indexer/du";
+import type { DiskInfo } from "./api/dashboard";
+
+export type SmartInfo = {
+  /** The drive's own overall verdict; null when it gave none. */
+  passed: boolean | null;
+  powerOnHours?: number;
+  /** Sectors already remapped (attribute 5). */
+  reallocated?: number;
+  /** Sectors that failed to read and wait to be remapped (197). */
+  pending?: number;
+  /** Sectors that could not be read at all (198), or NVMe media errors. */
+  uncorrectable?: number;
+  tempC?: number;
+  /** SSD life used, percent. */
+  wearPercent?: number;
+};
+export type Drive = {
+  name: string;
+  model: string;
+  serial: string;
+  sizeBytes: number;
+  kind: "hdd" | "ssd";
+  /** "pool ambience", "/media/eric/migrate2", "not mounted (ext4, swap)". */
+  use: string;
+  pool?: string;
+  /** The pool's own state for this device (ONLINE, DEGRADED, FAULTED). */
+  poolState?: string;
+  mounted: boolean;
+  /** Null when SMART could not be read (no smartctl, no rights). */
+  smart: SmartInfo | null;
+};
+export type Vdev = { name: string; kind: "disk" | "mirror" | "raidz"; state: string; sizeBytes: number; allocBytes: number; devices: string[] };
+export type Pool = {
+  name: string;
+  health: string;
+  sizeBytes: number;
+  allocBytes: number;
+  freeBytes: number;
+  vdevs: Vdev[];
+  /** "none": no vdev survives a dead disk; "partial": some do; "full": all do. */
+  redundancy: "none" | "partial" | "full";
+  /** Files with permanent errors (count; the first few paths in `errorFiles`). */
+  errorCount: number;
+  errorFiles: string[];
+  /** The `scan:` line of `zpool status`: when it was last scrubbed and what that found. */
+  scan: string;
+};
+export type FolderSize = { path: string; bytes: number; children: { path: string; bytes: number }[] };
+export type Breakdown = {
+  mount: string;
+  measuredAt: number | null;
+  state: "ready" | "measuring";
+  /** The walk hit its time limit or could not read everything: the folders are a lower bound. */
+  partial: boolean;
+  entries: FolderSize[];
+};
+export type NetworkMount = { source: string; mount: string; totalBytes: number; usedBytes: number; freeBytes: number };
+export type DiskMap = { at: number; os: string; volumes: DiskInfo[]; network: NetworkMount[]; breakdowns: Breakdown[]; drives: Drive[]; pools: Pool[]; /** SMART needs root: false when the daemon cannot sudo without a password. */ smartReadable: boolean };
+
+// ---------------------------------------------------------------- parsers ----
+
+/** `du -xk -d 2 <mount>` -> the mount's folders with their biggest children, biggest first. Lines may be missing (a killed walk). */
+export function parseDu2(text: string, mount: string, minBytes = 1024 ** 3, top = 8): FolderSize[] {
+  const base = mount === "/" ? "" : mount.replace(/\/+$/, "");
+  const first = new Map<string, FolderSize>();
+  const kids: { parent: string; path: string; bytes: number }[] = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^(\d+)\s+(.+)$/);
+    if (!m || !m[2].startsWith(`${base}/`)) continue;
+    const bytes = parseInt(m[1], 10) * 1024, rest = m[2].slice(base.length + 1).split("/");
+    if (!rest[0]) continue;
+    if (rest.length === 1) first.set(m[2], { path: m[2], bytes, children: [] });
+    else if (rest.length === 2) kids.push({ parent: `${base}/${rest[0]}`, path: m[2], bytes });
+  }
+  for (const k of kids) {
+    // a killed walk prints children whose parent never finished: the parent is then the sum of what was seen
+    let p = first.get(k.parent);
+    if (!p) { p = { path: k.parent, bytes: 0, children: [] }; first.set(k.parent, p); (p as FolderSize & { open?: boolean }).open = true; }
+    if ((p as FolderSize & { open?: boolean }).open) p.bytes += k.bytes;
+    if (k.bytes >= minBytes) p.children.push({ path: k.path, bytes: k.bytes });
+  }
+  return [...first.values()].filter((e) => e.bytes >= minBytes).sort((a, b) => b.bytes - a.bytes)
+    .map((e) => ({ path: e.path, bytes: e.bytes, children: e.children.sort((a, b) => b.bytes - a.bytes).slice(0, top) }));
+}
+
+/** `zpool list -vHp`: pool rows start at column 0, vdev rows with a tab; a mirror's members follow it with "-" for alloc. */
+export function parseZpoolList(out: string): Pool[] {
+  const pools: Pool[] = [];
+  let group: Vdev | null = null;
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    const f = line.split("\t");
+    if (f[0]) {
+      pools.push({ name: f[0], sizeBytes: Number(f[1]) || 0, allocBytes: Number(f[2]) || 0, freeBytes: Number(f[3]) || 0, health: f[9] ?? "UNKNOWN", vdevs: [], redundancy: "none", errorCount: 0, errorFiles: [], scan: "" });
+      group = null;
+      continue;
+    }
+    const pool = pools[pools.length - 1];
+    const name = f[1];
+    if (!pool || !name || /^(logs|cache|spares?|special|dedup)$/.test(name)) { group = null; continue; }
+    const state = f[10] ?? "UNKNOWN";
+    if (/^(mirror|raidz\d?|draid)/.test(name)) {
+      group = { name, kind: name.startsWith("mirror") ? "mirror" : "raidz", state, sizeBytes: Number(f[2]) || 0, allocBytes: Number(f[3]) || 0, devices: [] };
+      pool.vdevs.push(group);
+    } else if (f[3] === "-" && group) group.devices.push(name);
+    else { group = null; pool.vdevs.push({ name, kind: "disk", state, sizeBytes: Number(f[2]) || 0, allocBytes: Number(f[3]) || 0, devices: [name] }); }
+  }
+  for (const p of pools) {
+    const safe = p.vdevs.filter((v) => v.kind !== "disk").length;
+    p.redundancy = p.vdevs.length && safe === p.vdevs.length ? "full" : safe ? "partial" : "none";
+  }
+  return pools;
+}
+
+/** `zpool status -v`: each pool's scan line, per-device state and the files with permanent errors. */
+export function parseZpoolStatus(out: string): Map<string, { scan: string; states: Map<string, string>; errorCount: number; errorFiles: string[] }> {
+  const pools = new Map<string, { scan: string; states: Map<string, string>; errorCount: number; errorFiles: string[] }>();
+  let cur: { scan: string; states: Map<string, string>; errorCount: number; errorFiles: string[] } | null = null;
+  let section = "";
+  for (const line of out.split("\n")) {
+    const pool = line.match(/^\s*pool:\s+(\S+)/);
+    if (pool) { cur = { scan: "", states: new Map(), errorCount: 0, errorFiles: [] }; pools.set(pool[1], cur); section = ""; continue; }
+    if (!cur) continue;
+    const head = line.match(/^\s*(state|status|action|see|scan|config|errors):\s*(.*)$/);
+    if (head) {
+      section = head[1];
+      if (section === "scan") cur.scan = head[2];
+      if (section === "errors") { const n = head[2].match(/^(\d+) data errors/); if (n) cur.errorCount = parseInt(n[1], 10); }
+      continue;
+    }
+    if (section === "scan" && line.trim()) cur.scan += ` ${line.trim()}`;
+    if (section === "config") { const d = line.match(/^\s+(\S+)\s+(ONLINE|DEGRADED|FAULTED|OFFLINE|UNAVAIL|REMOVED)\b/); if (d) cur.states.set(d[1].replace(/^\/dev\//, ""), d[2]); }
+    if (section === "errors" && line.trim().startsWith("/")) { cur.errorCount = Math.max(cur.errorCount, cur.errorFiles.length + 1); if (cur.errorFiles.length < 20) cur.errorFiles.push(line.trim()); else cur.errorCount++; }
+  }
+  for (const p of pools.values()) p.errorCount = Math.max(p.errorCount, p.errorFiles.length);
+  return pools;
+}
+
+/** `smartctl -j -H -A` (ATA attribute table or the NVMe health log). */
+export function parseSmart(json: unknown): SmartInfo | null {
+  const j = json as { smart_status?: { passed?: boolean }; power_on_time?: { hours?: number }; temperature?: { current?: number }; ata_smart_attributes?: { table?: { id: number; raw?: { value?: number } }[] }; nvme_smart_health_information_log?: { percentage_used?: number; media_errors?: number; power_on_hours?: number; temperature?: number } } | null;
+  if (!j || typeof j !== "object" || (!j.smart_status && !j.ata_smart_attributes && !j.nvme_smart_health_information_log)) return null;
+  const attr = (id: number) => j.ata_smart_attributes?.table?.find((a) => a.id === id)?.raw?.value;
+  const nvme = j.nvme_smart_health_information_log;
+  const s: SmartInfo = { passed: typeof j.smart_status?.passed === "boolean" ? j.smart_status.passed : null };
+  const set = <K extends keyof SmartInfo>(k: K, v: SmartInfo[K] | undefined) => { if (v !== undefined && v !== null) s[k] = v; };
+  set("powerOnHours", j.power_on_time?.hours ?? nvme?.power_on_hours);
+  set("tempC", j.temperature?.current ?? nvme?.temperature);
+  set("reallocated", attr(5));
+  set("pending", attr(197));
+  set("uncorrectable", attr(198) ?? nvme?.media_errors);
+  set("wearPercent", nvme?.percentage_used);
+  return s;
+}
+
+type LsblkDev = { name: string; size?: number; type?: string; model?: string | null; serial?: string | null; rota?: boolean; fstype?: string | null; mountpoint?: string | null; children?: LsblkDev[] };
+
+/** `lsblk -J -b -o NAME,SIZE,TYPE,MODEL,SERIAL,ROTA,FSTYPE,MOUNTPOINT` -> physical drives (no loops, roms or zvols) and what each holds. */
+export function parseLsblk(json: unknown, pools: Pool[] = [], states = new Map<string, string>()): Drive[] {
+  const devs = ((json as { blockdevices?: LsblkDev[] } | null)?.blockdevices ?? []).filter((d) => d.type === "disk" && !/^(loop|zd|ram|zram)/.test(d.name));
+  return devs.map((d) => {
+    const parts = [d, ...(d.children ?? []).flatMap((c) => [c, ...(c.children ?? [])])];
+    const mounts = parts.map((p) => p.mountpoint).filter((m): m is string => !!m && m !== "[SWAP]");
+    const pool = pools.find((p) => p.vdevs.some((v) => v.devices.some((n) => n === d.name || parts.some((x) => x.name === n))));
+    const fstypes = [...new Set(parts.map((p) => p.fstype).filter((t): t is string => !!t && t !== "zfs_member"))];
+    const use = pool ? `pool ${pool.name}` : mounts.length ? mounts.join(", ") : `not mounted${fstypes.length ? ` (${fstypes.join(", ")})` : ""}`;
+    const poolState = states.get(d.name) ?? parts.map((p) => states.get(p.name)).find(Boolean);
+    return { name: d.name, model: (d.model ?? "").trim(), serial: (d.serial ?? "").trim(), sizeBytes: d.size ?? 0, kind: d.rota ? "hdd" : "ssd", use, ...(pool ? { pool: pool.name } : {}), ...(poolState ? { poolState } : {}), mounted: !!pool || mounts.length > 0, smart: null };
+  });
+}
+
+/** macOS `system_profiler SPStorageDataType -json` -> one drive per physical device. */
+export function parseMacStorage(json: unknown): Drive[] {
+  const rows = (json as { SPStorageDataType?: { mount_point?: string; size_in_bytes?: number; physical_drive?: { device_name?: string; medium_type?: string; smart_status?: string; is_internal_disk?: string } }[] } | null)?.SPStorageDataType ?? [];
+  const drives = new Map<string, Drive>();
+  for (const r of rows) {
+    const p = r.physical_drive;
+    if (!p?.device_name || /^\/(System\/Volumes\/(?!Data)|private\/var|Library\/Developer)/.test(r.mount_point ?? "")) continue;
+    const key = `${p.device_name}:${r.size_in_bytes}`;
+    const d = drives.get(key) ?? { name: p.device_name, model: p.device_name, serial: "", sizeBytes: r.size_in_bytes ?? 0, kind: p.medium_type === "ssd" ? "ssd" as const : "hdd" as const, use: "", mounted: true, smart: p.smart_status ? { passed: p.smart_status === "Verified" ? true : p.smart_status === "Failing" ? false : null } : null };
+    const mount = r.mount_point === "/System/Volumes/Data" ? "/" : r.mount_point ?? "";
+    if (mount && !d.use.split(", ").includes(mount)) d.use = d.use ? `${d.use}, ${mount}` : mount;
+    drives.set(key, d);
+  }
+  return [...drives.values()];
+}
+
+/** `df -Pk -t nfs…` rows -> network mounts (shown apart: they are another machine's disk). */
+export function parseNetworkDf(out: string): NetworkMount[] {
+  return out.trim().split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((f) => f.length >= 6 && /^\d+$/.test(f[1]) && (f[0].includes(":/") || f[0].startsWith("//")))
+    .map((f) => ({ source: f[0], mount: f.slice(5).join(" "), totalBytes: Number(f[1]) * 1024, usedBytes: Number(f[2]) * 1024, freeBytes: Number(f[3]) * 1024 }));
+}
+
+// ---------------------------------------------------------------- readers ----
+
+async function run(argv: string[], timeoutMs = 20_000): Promise<{ ok: boolean; out: string; killed: boolean }> {
+  try {
+    const p = Bun.spawn(argv, { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const timer = setTimeout(() => p.kill(), timeoutMs);
+    const out = await new Response(p.stdout).text();
+    const code = await p.exited;
+    clearTimeout(timer);
+    return { ok: code === 0, out, killed: !!p.signalCode };
+  } catch { return { ok: false, out: "", killed: false }; }
+}
+
+let sudoOk: Promise<boolean> | null = null;
+/** Whether the daemon's user can sudo without a password (asked once). */
+export const canSudo = () => (sudoOk ??= process.env.CYBERDECK_DRIVES_SUDO === "0" ? Promise.resolve(false) : run(["sudo", "-n", "true"], 5000).then((r) => r.ok));
+
+const HARDWARE_TTL_MS = 30 * 60_000;
+let hardware: { at: number; value: Pick<DiskMap, "drives" | "pools" | "network" | "smartReadable"> } | null = null;
+
+/** Drives, pools and network mounts of this machine; SMART is read through `sudo -n smartctl` where that works. Cached 30 min. */
+export async function readHardware(fresh = false): Promise<Pick<DiskMap, "drives" | "pools" | "network" | "smartReadable">> {
+  if (hardware && !fresh && Date.now() - hardware.at < HARDWARE_TTL_MS) return hardware.value;
+  let value: Pick<DiskMap, "drives" | "pools" | "network" | "smartReadable">;
+  if (platform() === "darwin") {
+    const sp = await run(["system_profiler", "SPStorageDataType", "-json"], 30_000);
+    let json: unknown = null;
+    try { json = JSON.parse(sp.out); } catch {}
+    const net = await run(["df", "-Pk", "-T", "nfs,smbfs,afpfs"]);
+    value = { drives: parseMacStorage(json), pools: [], network: parseNetworkDf(net.out), smartReadable: true };
+  } else {
+    const sudo = await canSudo();
+    const [list, status, blk, net] = await Promise.all([
+      run(["zpool", "list", "-vHp"]),
+      run([...(sudo ? ["sudo", "-n"] : []), "zpool", "status", "-v"]),
+      run(["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MODEL,SERIAL,ROTA,FSTYPE,MOUNTPOINT"]),
+      run(["df", "-Pk", "-t", "nfs", "-t", "nfs4", "-t", "cifs"], 10_000),
+    ]);
+    const pools = list.ok ? parseZpoolList(list.out) : [];
+    const stat = parseZpoolStatus(status.out);
+    const states = new Map<string, string>();
+    for (const p of pools) {
+      const s = stat.get(p.name);
+      if (!s) continue;
+      p.scan = s.scan; p.errorCount = s.errorCount; p.errorFiles = s.errorFiles;
+      for (const [dev, st] of s.states) states.set(dev, st);
+    }
+    let json: unknown = null;
+    try { json = JSON.parse(blk.out); } catch {}
+    const drives = parseLsblk(json, pools, states);
+    const smartctl = ["/usr/sbin/smartctl", "/usr/bin/smartctl", "/sbin/smartctl"].find((p) => existsSync(p));
+    if (sudo && smartctl) {
+      for (const d of drives) {
+        // smartctl's exit code is a bit mask of findings, not success: read the JSON whatever it is
+        const r = await run(["sudo", "-n", smartctl, "-j", "-H", "-A", `/dev/${d.name}`], 15_000);
+        try { d.smart = parseSmart(JSON.parse(r.out)); } catch {}
+      }
+    }
+    value = { drives, pools, network: parseNetworkDf(net.out), smartReadable: !!(sudo && smartctl) };
+  }
+  hardware = { at: Date.now(), value };
+  return value;
+}
+
+// ------------------------------------------------------------- breakdowns ----
+
+/** How long a volume's folder sizes stay good. */
+export const BREAKDOWN_TTL_MS = 24 * 3600_000;
+/** One volume's walk gets this long; what it measured by then is kept as a partial answer. */
+const WALK_TIMEOUT_MS = Number(process.env.CYBERDECK_WALK_TIMEOUT_MS) || 120 * 60_000;
+
+function ensure(db: Database) {
+  db.run("CREATE TABLE IF NOT EXISTS volume_breakdowns (mount TEXT PRIMARY KEY, at INTEGER NOT NULL, partial INTEGER NOT NULL, entries TEXT NOT NULL)");
+}
+const walking = new Map<string, Promise<void>>();
+
+/** macOS keeps everything a user can fill on the Data volume; `/` itself is the sealed system snapshot. */
+const walkRoot = (mount: string) => (mount === "/" && platform() === "darwin" ? "/System/Volumes/Data" : mount);
+
+async function walk(db: Database, mount: string) {
+  const root = walkRoot(mount);
+  const sudo = await canSudo();
+  const r = await serialDu(() => run([...(sudo ? ["sudo", "-n"] : []), ...lowPriority(), "du", "-xk", "-d", "2", root], WALK_TIMEOUT_MS));
+  const entries = parseDu2(r.out, root).map((e) => root === mount ? e : { path: e.path.slice(root.length) || "/", bytes: e.bytes, children: e.children.map((c) => ({ path: c.path.slice(root.length), bytes: c.bytes })) });
+  ensure(db);
+  // du exits non-zero when it could not read something: without root that is the normal case, and the sizes are a lower bound
+  db.query("INSERT INTO volume_breakdowns (mount, at, partial, entries) VALUES (?, ?, ?, ?) ON CONFLICT(mount) DO UPDATE SET at = excluded.at, partial = excluded.partial, entries = excluded.entries")
+    .run(mount, Date.now(), r.killed || !r.ok ? 1 : 0, JSON.stringify(entries));
+}
+
+/** Each volume's stored folder sizes; starts a walk (in the background) for any that is missing, stale, or asked for `fresh`. */
+export function breakdowns(db: Database, mounts: string[], fresh = false): Breakdown[] {
+  ensure(db);
+  return mounts.map((mount) => {
+    const row = db.query("SELECT at, partial, entries FROM volume_breakdowns WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null;
+    if (!walking.has(mount) && (fresh || !row || Date.now() - row.at > BREAKDOWN_TTL_MS)) {
+      const job = walk(db, mount).catch(() => {}).finally(() => walking.delete(mount));
+      walking.set(mount, job);
+    }
+    return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" : "ready", partial: !!row?.partial, entries: row ? JSON.parse(row.entries) : [] };
+  });
+}
+
+/** Wait for the walks in flight (tests). */
+export const walksDone = () => Promise.all([...walking.values()]);
+
+/** This machine's whole picture. `measure: false` reports stored folder sizes without starting walks. */
+export async function diskMap(db: Database, volumes: DiskInfo[], opts: { fresh?: boolean; measure?: boolean } = {}): Promise<DiskMap> {
+  const hw = await readHardware(opts.fresh);
+  const mounts = volumes.map((v) => v.mount);
+  const rows = opts.measure === false
+    ? (ensure(db), mounts.map((mount) => { const row = db.query("SELECT at, partial, entries FROM volume_breakdowns WHERE mount = ?").get(mount) as { at: number; partial: number; entries: string } | null; return { mount, measuredAt: row?.at ?? null, state: walking.has(mount) ? "measuring" as const : "ready" as const, partial: !!row?.partial, entries: row ? JSON.parse(row.entries) as FolderSize[] : [] }; }))
+    : breakdowns(db, mounts, opts.fresh);
+  return { at: Date.now(), os: platform(), volumes, breakdowns: rows, ...hw };
+}

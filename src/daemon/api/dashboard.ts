@@ -2,6 +2,7 @@
 //   GET /api/dashboard  -> { at, usage: {claude, codex}, disks, system, activity, redundancy, backup }
 //   GET /api/disks      -> { at, disks } (just this node's volumes, each with its fill `trend`; the `disks` MCP tool reads it from every peer)
 //   GET /api/disks/usage?wait=ms&fresh=1 -> SpaceReport (what is using the space: home entries and repos; `disk_usage` reads it from every peer)
+//   GET /api/disks/map?fresh=1&measure=0 -> DiskMap (physical drives with SMART, ZFS pool layout, network mounts, each volume's biggest folders; the Disks view asks every node)
 //   POST /api/disks/cleanup/plan {idleDays?} -> CleanupPlan (rebuildable build output in idle repos; `free_space` asks every peer)
 //   POST /api/disks/cleanup/apply {id, reason?} -> CleanupResult (re-checks each folder, removes it, audits)
 //   GET  /api/usage/codex/resets -> the Codex rate-limit reset credits (with expiry)
@@ -22,6 +23,7 @@ import type { CyberdeckConfig } from "../config";
 import { CYBERDECK_HOME } from "../config";
 import { readCodexResets, consumeCodexReset, type CodexResetOutcome } from "../codexrpc";
 import { randomUUID } from "crypto";
+import { diskMap } from "../drives";
 import { ensureDiskSamples, nearlyFull, sampleDisks, SAMPLE_EVERY_MS, type DiskTrend } from "../disks";
 import { spaceReport, startSpaceMeasure } from "../space";
 import { applyCleanup, planCleanup } from "../cleanup";
@@ -399,11 +401,25 @@ export function applyZpoolSizes(rows: DiskInfo[], output: string): DiskInfo[] {
   return rows;
 }
 
+/** `df -Pk -l` on macOS -> the external and extra local volumes under /Volumes (no Recovery, no disk images of simulators). */
+export function macVolumeMounts(df: string): string[] {
+  return parseDf(df).filter((r) => r.filesystem.startsWith("/dev/") && /^\/Volumes\/(?!Recovery$)/.test(r.mount)).map((r) => r.mount);
+}
+async function macExternalMounts(): Promise<string[]> {
+  try {
+    const p = Bun.spawn(["df", "-Pk", "-l"], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const out = await new Response(p.stdout).text();
+    await p.exited;
+    return macVolumeMounts(out);
+  } catch { return []; }
+}
+
 export async function diskInfo(cfg: CyberdeckConfig): Promise<DiskInfo[]> {
   let mounts: string[] = [];
   if (platform() === "linux") {
     try { mounts = localLinuxMounts(readFileSync("/proc/self/mountinfo", "utf8")); } catch {}
   }
+  if (platform() === "darwin") mounts = await macExternalMounts();
   const paths = ["/", CYBERDECK_HOME, ...cfg.roots, ...(cfg.dataRoots ?? []), ...mounts]
     .filter((p, i, a) => existsSync(p) && a.indexOf(p) === i);
   const rows: DiskInfo[] = [];
@@ -603,6 +619,7 @@ export function registerDashboardRoutes(app: Hono, db: Database, cfg: CyberdeckC
     const waitMs = Math.min(Math.max(Number(c.req.query("wait")) || 0, 0), 30_000);
     return c.json(await spaceReport(db, cfg.roots, { waitMs, fresh: Boolean(c.req.query("fresh")) }));
   });
+  app.get("/api/disks/map", async (c) => c.json(await diskMap(db, await ownDisks(), { fresh: Boolean(c.req.query("fresh")), measure: c.req.query("measure") !== "0" })));
   app.post("/api/disks/cleanup/plan", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as { idleDays?: number };
     return c.json(await planCleanup(db, cfg.junkDirs, { idleDays: typeof body.idleDays === "number" ? body.idleDays : undefined }));
