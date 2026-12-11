@@ -176,7 +176,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
                   {ov.handoff.map((h) => (
                     <div key={h.file} className="rounded-lg bg-zinc-950/60 p-3">
                       <div className="mb-1 flex items-center gap-2 text-[11px] text-zinc-400"><span className="font-mono text-zinc-200"><HostLink host={h.host} /></span><span className={`rounded px-1 text-[10px] ${h.agent === "cc" ? "bg-orange-500/15 text-orange-300" : "bg-sky-500/15 text-sky-300"}`}>{h.agent}</span><button onClick={() => navigate("edit", { path: fleetPath(ov.fleetDir, h.file), node: deckNode || undefined })} className="ml-auto font-mono text-[10px] text-zinc-600 hover:text-sky-400" title={`edit this note on ${deckName}`}>{h.file} ✎</button></div>
-                      <Markdown text={h.text} />
+                      <Markdown text={h.text} source={{ path: fleetPath(ov.fleetDir, h.file), node: deckNode }} />
                     </div>
                   ))}
                   {ov.handoff.length === 0 && <Empty>No handoff notes yet.</Empty>}
@@ -287,7 +287,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
                       <button onClick={() => openOn(run.host, run.dir, `tail -n 200 -f ${shq(`${run.dir}/${logFile === "result.md" ? "result.md" : logFile}`)}`, `log ${run.task}`)} className="ml-2 rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800" title={`tail this log in a terminal on ${run.host}`}>Open in terminal on {run.host}</button>
                     </div>
                     {log.error ? <p role="alert" className="mt-2">{log.error}: {logFile}</p> : log.key !== logKey ? <p role="status" className="mt-2">Loading log…</p> : logFile === "result.md" ? (
-                      <div className="mt-2 max-h-[380px] overflow-auto rounded-lg bg-zinc-950 p-3"><Markdown text={log.text || "(no result yet)"} /></div>
+                      <div className="mt-2 max-h-[380px] overflow-auto rounded-lg bg-zinc-950 p-3"><Markdown text={log.text || "(no result yet)"} source={{ path: run.dir + "/result.md", node: logNode }} /></div>
                     ) : (
                       <pre ref={logRef} className={`mt-2 max-h-[380px] overflow-auto whitespace-pre-wrap break-words rounded-sm border border-sky-500/10 bg-zinc-950 p-3 font-mono text-[11px] leading-snug text-zinc-300 ${run.status === "running" ? "hud-cursor" : ""}`} data-testid="run-log">{log.text || "(empty)"}</pre>
                     )}

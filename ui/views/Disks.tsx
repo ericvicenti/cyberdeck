@@ -282,7 +282,10 @@ function FleetMap({ cells }: { cells: Cell[] }) {
         const roomy = w > 96 && h > 46, tiny = w < 44 || h < 18;
         return (
           <a key={diskKey(volume)} href={href(target)} onClick={event => {
-            if (event.currentTarget.hash === location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) document.getElementById(anchor(target))?.scrollIntoView({ block: "nearest" });
+            if (event.currentTarget.hash === location.hash && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              document.getElementById(anchor(target))?.scrollIntoView({ block: "nearest" });
+            }
           }}
             title={`${item.machine.name} ${item.disk.mount}: ${size(item.disk.usedBytes)} used of ${size(item.disk.totalBytes)} (${item.disk.percent}%)`}
             aria-label={`${item.machine.name} ${item.disk.mount}, ${item.disk.percent}% full, ${size(item.disk.freeBytes)} free of ${size(item.disk.totalBytes)}`}

@@ -203,6 +203,8 @@ test("Disks restores map jumps, nested measured folders and independent pool err
   await page.getByTestId("disks-treemap").getByRole("link",{name:/^Encoded peer /}).click();
   await title(page, `${mount} · Encoded peer · Disks · Cyberdeck`);
   expect(page.url()).toBe(disksUrl(peerVolume));
+  await page.getByTestId("disks-treemap").getByRole("link",{name:/^Encoded peer /}).click();
+  expect(await page.evaluate(() => history.length)).toBe(baseline + 1);
   expect(await encoded.getByTitle(/Open this volume/).getAttribute("href")).toContain("node=peer+%2F%3F%26");
   await encoded.getByRole("link",{name:measuredFolder}).click();
   await encoded.getByRole("link",{name:nestedFolder}).click();

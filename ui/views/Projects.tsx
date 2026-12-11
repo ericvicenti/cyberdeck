@@ -187,9 +187,9 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                         </button>
                       );
                     })}
-                    <button onClick={() => edit(current.file)} className="ml-auto font-mono text-[10px] text-zinc-600 hover:text-sky-400" title="edit this project's index.md">{current.slug} ✎</button>
+                    <button onClick={() => edit(fleetPath(ov.fleetDir, current.file))} className="ml-auto font-mono text-[10px] text-zinc-600 hover:text-sky-400" title="edit this project's index.md">{current.slug} ✎</button>
                   </div>
-                  <Markdown text={current.body} className="mt-3" />
+                  <Markdown text={current.body} className="mt-3" source={{ path: fleetPath(ov.fleetDir, current.file), node: source?.node }} />
                   {current.links.length > 0 && (
                     <div className="mt-3 space-y-0.5">
                       {current.links.map((l, i) => {
@@ -245,7 +245,7 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                   {projServices.length === 0 && (
                     <Empty>
                       {declaredServices.length === 0 ? (
-                        <>No services declared. Add <code className="text-zinc-400">services: [host/name]</code> to <button onClick={() => edit(current.file)} className="text-sky-400 hover:underline">{current.slug}/index.md</button>.</>
+                        <>No services declared. Add <code className="text-zinc-400">services: [host/name]</code> to <button onClick={() => edit(fleetPath(ov.fleetDir, current.file))} className="text-sky-400 hover:underline">{current.slug}/index.md</button>.</>
                       ) : ov.services ? `Nothing in the last probe matches ${declaredServices.join(", ")}.` : "Not probed yet."}
                     </Empty>
                   )}
@@ -257,7 +257,7 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                 <Panel title={`Handoff entries (${handoffHits.length})`} right={ov.fleetDir ? <button onClick={() => edit(`${ov.fleetDir}/handoff/TODO.md`)} className="text-[10px] text-zinc-500 hover:text-sky-400">edit TODO.md →</button> : undefined}>
                   {handoffHits.length === 0 && <Empty>Nothing in the handoff mentions this project.</Empty>}
                   {handoffHits.slice(0, 20).map((e, i) => (
-                    <div key={i} onClick={() => ov.fleetDir && edit(`${ov.fleetDir}/handoff/TODO.md`)} className="hud-row cursor-pointer border-b border-zinc-800/60 px-1 py-1.5 last:border-0" title="open TODO.md"><span className="mr-2 font-mono text-[10px] text-zinc-500">{e.date}</span><Markdown text={e.text} className="inline" /></div>
+                    <div key={i} onClick={() => ov.fleetDir && edit(`${ov.fleetDir}/handoff/TODO.md`)} className="hud-row cursor-pointer border-b border-zinc-800/60 px-1 py-1.5 last:border-0" title="open TODO.md"><span className="mr-2 font-mono text-[10px] text-zinc-500">{e.date}</span><Markdown text={e.text} className="inline" source={{ path: fleetPath(ov.fleetDir, "handoff/TODO.md"), node: source?.node }} /></div>
                   ))}
                 </Panel>
 

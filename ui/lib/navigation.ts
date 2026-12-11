@@ -98,7 +98,8 @@ export function readRoute(hash = location.hash): Route {
     const finding = !!path && !media && params.get("panel") === "find";
     const controls = media === "pdf" && params.get("original") === "1" ? originalControls(params) : [];
     const allowed = new Set(["path", "node", ...(media === "pdf" ? ["original", "page", "zoom", "rotate"] :
-      finding ? ["panel", "q", "case", "regex", "word", "match"] : [])]);
+      media === "audio" || media === "video" ? ["repeat", "shuffle"] :
+      finding ? ["panel", "q", "case", "regex", "word", "match"] : path && !media ? ["anchor"] : [])]);
     for (const key of new Set(params.keys())) {
       const first = params.get(key);
       if (allowed.has(key) && first) params.set(key, first);
@@ -106,7 +107,7 @@ export function readRoute(hash = location.hash): Route {
     }
     for (const [key, value] of controls) params.set(key, value);
     if (params.get("node") === "self") params.delete("node");
-    for (const flag of ["case", "regex", "word"]) if (params.get(flag) !== "1") params.delete(flag);
+    for (const flag of ["case", "regex", "word", "repeat", "shuffle"]) if (params.get(flag) !== "1") params.delete(flag);
     const match = params.get("match");
     if (match && params.has("q") && /^\d+$/.test(match) && Number.isSafeInteger(Number(match))) params.set("match", String(Number(match)));
     else params.delete("match");

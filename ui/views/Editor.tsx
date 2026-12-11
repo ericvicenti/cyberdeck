@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { editorMedia } from "../lib/editor-file";
+import { locateEditorAnchor } from "../lib/editor-anchor";
 import { applyEditorFind, publishEditorFind } from "../lib/editor-find";
-import { readRoute, routeHash, useRouteTitle, nodeName } from "../lib/navigation";
+import { readRoute, routeHash, updateParams, useRouteTitle, nodeName } from "../lib/navigation";
 import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
@@ -141,14 +142,15 @@ function VideoJsPlayer(props: { path: string; loop: boolean; onEnded: () => void
 
 // ---------- media player with folder playlist ----------
 
-function MediaPlayer({ path, kind, node, visible, client, onError }: { path: string; kind: "audio" | "video"; node: string; visible: boolean; client: EditorClient; onError: (message: string) => void }) {
+function MediaPlayer({ path, kind, node, visible, client, onError, params }: { params: URLSearchParams; path: string; kind: "audio" | "video"; node: string; visible: boolean; client: EditorClient; onError: (message: string) => void }) {
   const { api, rawUrl } = client;
   const name = path.split("/").pop() ?? "";
   const dir = path.slice(0, path.lastIndexOf("/")) || "~";
   const playerHost = useRef<HTMLDivElement>(null);
   const [playlist, setPlaylist] = useState<string[]>([]);
-  const [loop, setLoop] = useState(false);
-  const [shuffle, setShuffle] = useState(false);
+  const loop = params.get("repeat") === "1";
+  const shuffle = params.get("shuffle") === "1";
+  const active = () => visible && location.hash === routeHash("edit", params);
 
   useEffect(() => {
     api<{ entries: { name: string; type: string }[] }>(`/api/fs/list?path=${encodeURIComponent(dir)}`)
@@ -165,11 +167,11 @@ function MediaPlayer({ path, kind, node, visible, client, onError }: { path: str
 
   const idx = playlist.indexOf(name);
   const goto = (n: string) => {
-    if (!visible || n === name) return;
+    if (!active() || n === name) return;
     // Choosing another track replaces playback; ordinary browser navigation
     // only hides the player and must leave it running.
     playerHost.current?.querySelectorAll<HTMLMediaElement>("audio, video").forEach(player => player.pause());
-    navigate("edit", { path: `${dir === "/" ? "" : dir}/${n}`, node });
+    navigate("edit", { path: `${dir === "/" ? "" : dir}/${n}`, node, repeat: loop ? "1" : undefined, shuffle: shuffle ? "1" : undefined });
   };
   const step = (delta: number) => {
     if (playlist.length < 2) return;
@@ -208,10 +210,10 @@ function MediaPlayer({ path, kind, node, visible, client, onError }: { path: str
           <button onClick={() => step(1)} title="Next" className="rounded-lg p-2 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100">
             <SkipFwdIcon size={18} />
           </button>
-          <button onClick={() => setShuffle(!shuffle)} title="Shuffle" className={toggle(shuffle)}>
+          <button aria-pressed={shuffle} onClick={() => active() && updateParams({ shuffle: shuffle ? null : "1" })} title="Shuffle" className={toggle(shuffle)}>
             <ShuffleIcon size={16} />
           </button>
-          <button onClick={() => setLoop(!loop)} title="Repeat one" className={toggle(loop)}>
+          <button aria-pressed={loop} onClick={() => active() && updateParams({ repeat: loop ? null : "1" })} title="Repeat one" className={toggle(loop)}>
             <RepeatIcon size={16} />
           </button>
         </div>
@@ -293,6 +295,32 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
     } finally { applyingFind.current = false; }
   }, [readyView, visible, hash]);
 
+  const anchor = params.get("anchor");
+  const [anchorResult, setAnchorResult] = useState<{ hash: string; label: string; missing: boolean }>();
+  const appliedAnchor = useRef<{ view: EditorView; from: number; to: number } | undefined>(undefined);
+  useEffect(() => {
+    if (!visible || !readyView || location.hash !== hash) return;
+    if (!anchor) {
+      const previous = appliedAnchor.current;
+      const selected = readyView.state.selection.main;
+      if (!finding && previous?.view === readyView && selected.from === previous.from && selected.to === previous.to) {
+        readyView.dispatch({ selection: { anchor: selected.from } });
+      }
+      appliedAnchor.current = undefined;
+      return;
+    }
+    const match = locateEditorAnchor(readyView.state, path, anchor);
+    if (match) {
+      readyView.dispatch({ selection: { anchor: match.from, head: match.to }, effects: EditorView.scrollIntoView(match.from, { y: "center" }) });
+      appliedAnchor.current = { view: readyView, from: match.from, to: match.to };
+    } else {
+      const prior = appliedAnchor.current;
+      const selected = readyView.state.selection.main;
+      if (prior?.view === readyView && prior.from === selected.from && prior.to === selected.to) readyView.dispatch({ selection: { anchor: selected.from } });
+      appliedAnchor.current = undefined;
+    }
+    setAnchorResult({ hash, label: match?.label || "Document anchor not found", missing: !match });
+  }, [visible, readyView, path, anchor, hash, finding]);
   useEffect(() => { if (visible) view.current?.requestMeasure(); }, [visible]);
 
   useEffect(() => {
@@ -302,7 +330,10 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
   const errorTitle = !path ? "Choose a file · Editor" : loadedPath === path && state === "error" ? `${path} unavailable · Editor` : undefined;
   const findTitle = finding && (state === "binary" ? "Find unavailable for binary file" :
     findProblem || (params.get("q") ? `Find “${params.get("q")}”` : "Find in file"));
-  const label = errorTitle || (findTitle && `${findTitle} · ${path} · Editor`);
+  const playlistTitle = [params.has("shuffle") && "Shuffle", params.has("repeat") && "Repeat one"].filter(Boolean).join(" · ");
+  const anchorLabel = anchor && (anchorResult?.hash === hash ? anchorResult.label : state === "binary" ? "Anchor unavailable for binary file" : "Loading document anchor");
+  const detailTitle = findTitle || playlistTitle || anchorLabel;
+  const label = errorTitle || (detailTitle && `${detailTitle} · ${path} · Editor`);
   useRouteTitle(visible && label ? `${label}${node ? ` · ${nodeName(node)}` : ""}` : undefined);
   const save = useCallback(async () => {
     const editor = view.current;
@@ -460,7 +491,7 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
           <img key={retry} src={rawUrl("/api/fs/read", { path })} alt={name} onError={() => mediaError("Image preview unavailable")} className="max-h-full max-w-full rounded-lg shadow-2xl" />
         </div>
       )}
-      {(media === "video" || media === "audio") && <MediaPlayer key={retry} path={path} kind={media} node={node} visible={visible} client={client} onError={mediaError} />}
+      {(media === "video" || media === "audio") && <MediaPlayer key={retry} params={params} path={path} kind={media} node={node} visible={visible} client={client} onError={mediaError} />}
       {media === "pdf" && <Suspense fallback={<div role="status" className="p-4">Loading PDF preview…</div>}>
         <PdfPreview params={params} visible={visible} onLocked={onLocked} />
       </Suspense>}
@@ -475,6 +506,7 @@ export function Editor({ params, onLocked, visible = true }: { params: URLSearch
         </div>
       )}
       {finding && findProblem && state === "text" && <p role="status" className="px-4 py-2 text-sm text-amber-300">{findProblem}</p>}
+      {anchor && (anchorResult?.hash === hash && anchorResult.missing || state === "binary") && <p role="status" className="px-4 py-2 text-sm text-amber-300">{anchorLabel} · {anchor}</p>}
       {!media && state === "loading" && <div className="flex flex-1 items-center justify-center text-sm text-zinc-600">Loading…</div>}
       {!media && <div ref={host} data-testid="editor-host" className={`min-h-0 flex-1 overflow-hidden ${state === "text" ? "" : "hidden"}`} />}
     </div>

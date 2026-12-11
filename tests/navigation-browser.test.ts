@@ -1711,3 +1711,61 @@ test("Agents partial session indexes keep page links and archived conversations 
   await page.goBack(); await saved.waitFor();
   expect(mutations).toEqual([]);
 }, 60000);
+
+test("Editor playlist modes share one playing track through URL edits, history and a fresh tab", async () => {
+  const serveAudio = (tab:Page) => tab.route("**/api/**fs/read**",route=>route.fulfill({contentType:"audio/wav",body:Buffer.from(silence)}));
+  await serveAudio(page);
+  await page.route("**/api/**fs/list**", route => route.fulfill({json:{path:"/music",home:"/",parent:"/",entries:[entry("one.wav"),entry("two.wav")]}}));
+  await go("edit?node=peer-a&path=%2Fmusic%2Fone.wav&repeat=0&shuffle=off");
+  const first = page.locator("audio:visible");
+  await first.evaluate(async (audio:HTMLAudioElement) => { audio.dataset.owner="original";await audio.play(); });
+  const before=await page.evaluate(()=>history.length);
+  await page.getByTitle("Repeat one",{exact:true}).click();
+  await page.getByTitle("Shuffle",{exact:true}).click();
+  await title("Shuffle · Repeat one · /music/one.wav · Editor · Peer A · Cyberdeck");
+  const shared=page.url();
+  expect(await first.evaluate((el:HTMLAudioElement)=>[el.dataset.owner,el.paused,el.loop])).toEqual(["original",false,true]);
+  expect(await page.evaluate(()=>history.length)).toBe(before+2);
+  const fresh=await browser.newPage();
+  try {
+    await serveAudio(fresh);await fresh.goto(shared);await fresh.locator("audio").waitFor();
+    expect(await fresh.getByRole("button",{name:"Shuffle",pressed:true}).count()).toBe(1);
+    expect(await fresh.locator("audio").evaluate((el:HTMLAudioElement)=>el.loop)).toBe(true);
+    await fresh.reload();await fresh.getByRole("button",{name:"Repeat one",pressed:true}).waitFor();
+  } finally { await fresh.close(); }
+  await page.goBack();await title("Repeat one · /music/one.wav · Editor · Peer A · Cyberdeck");
+  await page.goForward();await title("Shuffle · Repeat one · /music/one.wav · Editor · Peer A · Cyberdeck");
+  expect(await first.evaluate((el:HTMLAudioElement)=>[el.dataset.owner,el.paused])).toEqual(["original",false]);
+  await page.getByRole("button",{name:"2 two.wav",exact:false}).click();
+  await title("Shuffle · Repeat one · /music/two.wav · Editor · Peer A · Cyberdeck");
+  expect(await page.locator('audio[data-owner="original"]').evaluate((el:HTMLAudioElement)=>el.paused)).toBe(true);
+});
+
+test("Markdown references open the source machine's document and exact heading through history", async () => {
+  const path="/home/test/Code/Deck/notes/Field #1.md";
+  const content=["# Notes", "", "```md", "## Track list", "```", "", "## Track list", "First notes", "", "## Track list", "Second notes"].join("\n");
+  const serveDocs = async (tab:Page) => {
+    await tab.route("**/api/control/overview", route=>route.fulfill({status:404,json:{error:"No local Deck"}}));
+    await tab.route("**/proxy/control/overview", route=>route.fulfill({json:{...overview,projects:projects.map(project=>({...project,body:"[Second track list](../../notes/Field%20%231.md#track-list-1) · [Notes folder](../../notes/) · [Project home](#/projects?p=alpha)"}))}}));
+    await tab.route("**/proxy/fs/text?*",route=>route.fulfill({json:{size:content.length,content}}));
+  };
+  await serveDocs(page);
+  await go("projects?p=alpha");
+  const link=page.getByRole("link",{name:"Second track list"});
+  const hash=await link.getAttribute("href");
+  expect(hash).toBe("#/edit?anchor=track-list-1&node=peer-a&path=%2Fhome%2Ftest%2FCode%2FDeck%2Fnotes%2FField+%231.md");
+  expect(await page.getByRole("link",{name:"Notes folder"}).getAttribute("href")).toBe("#/files?node=peer-a&path=%2Fhome%2Ftest%2FCode%2FDeck%2Fnotes");
+  await link.click();await title(`Track list · ${path} · Editor · Peer A · Cyberdeck`);
+  await page.locator('.cm-activeLine').filter({hasText:"Track list"}).waitFor();
+  const shared=page.url();await page.reload();await title(`Track list · ${path} · Editor · Peer A · Cyberdeck`);
+  const tab=await browser.newPage();
+  try{await serveDocs(tab);await tab.goto(shared);await tab.waitForFunction(path=>document.title.startsWith("Track list · "+path),path);}
+  finally{await tab.close();}
+  await page.goBack();await link.waitFor();await page.goForward();await title(`Track list · ${path} · Editor · Peer A · Cyberdeck`);
+  await page.evaluate(()=>{location.hash=location.hash.replace("track-list-1","no-such-heading");});
+  await title(`Document anchor not found · ${path} · Editor · Peer A · Cyberdeck`);
+  await page.getByRole("status").filter({hasText:"no-such-heading"}).waitFor();
+  await page.evaluate(()=>{location.hash=location.hash.replace("no-such-heading","L7-L8");});
+  await title(`Lines 7–8 · ${path} · Editor · Peer A · Cyberdeck`);
+  expect(mutations).toEqual([]);
+}, 60000);
