@@ -5,11 +5,14 @@ import { join } from "node:path";
 // Production UI with synthetic read-only disks. No real disk or fleet action.
 const errors: string[] = [], mutations: string[] = [], requests: string[] = [];
 const pending = new Set<() => void>();
-let legacy = false;
+let legacy = false, volumesOnly = false;
 let status = 200, malformed = "", heldNode = "", heldStatus = 200, holdFleet = false, fleetStatus = 200, revision = 1;
 const encodedNode = "peer /?&";
 const filesystem = "tank/data /?&", mount = "/mnt/Shared /?&";
 const disk = () => ({ filesystem, mount, totalBytes: 100 * 1024 ** 3, usedBytes: 40 * 1024 ** 3, freeBytes: 60 * 1024 ** 3, percent: 40, paths: [mount], poolHealth: "ONLINE" });
+const measuredFolder = mount + "/Film & audio", nestedFolder = measuredFolder + "/Résumé #1";
+const leaf = nestedFolder + "/takes";
+const poolName = "archive & backups";
 const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 60, async fetch(req) {
   const path = new URL(req.url).pathname;
   if (path.startsWith("/api/")) {
@@ -21,6 +24,23 @@ const fixture = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 60, asy
       if (holdFleet) await new Promise<void>(release => pending.add(release));
       if (responseStatus !== 200) return Response.json({error:"Fixture fleet read failed"},{status:responseStatus});
       return Response.json({self:{nodeId:"local",name:"Local",urls:[]},nodes:[{id:"peer-a",name:"Peer A",online:true},{id:"peer-b",name:"Peer B",online:true},{id:encodedNode,name:"Encoded peer",online:true},{id:"sleeping",name:"Sleeping peer",online:false}]});
+    }
+    if (path.endsWith("/disks/map")) {
+      if (new URL(req.url).searchParams.has("fresh")) {
+        mutations.push(path + "?fresh");
+        return Response.json({error:"No explicit measurement"}, {status:405});
+      }
+      const node = path.startsWith("/api/nodes/") ? decodeURIComponent(path.split("/")[3]) : "self";
+      const code = legacy || volumesOnly ? 404 : node === heldNode ? heldStatus : status;
+      if (node === heldNode) await new Promise<void>(release => pending.add(release));
+      if (code !== 200) return Response.json({error:"Map unavailable"}, {status:code});
+      return Response.json({
+        volumes:[disk()], drives:[], network:[], smartReadable:true,
+        breakdowns:[{mount, state:"ready", measuredAt:Date.now(), partial:false, entries:[
+          {path:measuredFolder, bytes:2e9, children:[{path:nestedFolder, bytes:1e9, children:[{path:leaf, bytes:9e8, children:[]}]}]},
+        ]}],
+        pools:[{name:poolName, health:"DEGRADED", vdevs:[], errorCount:1, errorFiles:["recorded-" + node]}],
+      });
     }
     if (path.endsWith("/disks") || path.endsWith("/dashboard")) {
       if (legacy && path.endsWith("/disks")) return Response.json({error:"No such endpoint"},{status:404});
@@ -54,7 +74,7 @@ async function fresh(run: (page: Page) => Promise<void>) {
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", route => new URL(route.request().url()).origin === fixture.url.origin ? route.continue() : route.abort());
   try { await run(page); } catch(error) { console.error(JSON.stringify({title:await page.title(),body:(await page.locator("body").innerText()).slice(0,2000),requests:requests.slice(-10)}));throw error; }
-  finally { legacy=false;status=200;malformed="";heldNode="";heldStatus=200;holdFleet=false;fleetStatus=200;revision=1;for(const release of pending)release();pending.clear();await page.close(); }
+  finally { legacy=false;volumesOnly=false;status=200;malformed="";heldNode="";heldStatus=200;holdFleet=false;fleetStatus=200;revision=1;for(const release of pending)release();pending.clear();await page.close(); }
 }
 const href = (node = "self", extra = "", fields: Record<string,string> = {}) => `${fixture.url}#/storage?${new URLSearchParams({filesystem,mount,...(node ? {node} : {}),...fields})}${extra}`;
 const title = (page: Page, value: string) => page.waitForFunction(value => document.title === value,value);
@@ -166,4 +186,115 @@ test("Storage legacy daemons restore dashboard disk readings without replacing l
   while(!pending.size)await page.waitForTimeout(10);
   await page.evaluate(url=>location.hash=new URL(url).hash,href("peer-b"));await title(page,success("Peer B"));
   heldNode="";for(const release of pending)release();pending.clear();await page.waitForTimeout(150);expect(await page.title()).toBe(success("Peer B"));
+}), budget);
+
+const disksUrl = (fields: Record<string,string> = {}) => {
+  const params = new URLSearchParams(fields);
+  params.sort();
+  return `${fixture.url}#/disks${params.size ? "?" + params : ""}`;
+};
+const peerVolume = { filesystem, mount, node: encodedNode };
+
+test("Disks restores map jumps, nested measured folders and independent pool errors", () => fresh(async page => {
+  await page.goto(disksUrl());
+  const baseline = await page.evaluate(() => history.length);
+  const encoded = page.getByTestId("disks-machine").filter({has:page.getByRole("heading",{name:"Encoded peer"})});
+  const local = page.getByTestId("disks-machine").filter({has:page.getByRole("heading",{name:"Local",exact:true})});
+  await page.getByTestId("disks-treemap").getByRole("link",{name:/^Encoded peer /}).click();
+  await title(page, `${mount} · Encoded peer · Disks · Cyberdeck`);
+  expect(page.url()).toBe(disksUrl(peerVolume));
+  expect(await encoded.getByTitle(/Open this volume/).getAttribute("href")).toContain("node=peer+%2F%3F%26");
+  await encoded.getByRole("link",{name:measuredFolder}).click();
+  await encoded.getByRole("link",{name:nestedFolder}).click();
+  await encoded.getByText(leaf, {exact:true}).waitFor();
+  const deep = disksUrl({...peerVolume,folder:nestedFolder});
+  expect(page.url()).toBe(deep);
+  const pool = local.getByRole("link",{name:/permanent errors/});
+  await pool.click();
+  await title(page,`Error files · ${poolName} · Local · Disks · Cyberdeck`);
+  const combined = page.url();
+  expect(new URLSearchParams(new URL(combined).hash.split("?")[1]).getAll("open")).toEqual([JSON.stringify([encodedNode,filesystem,mount,nestedFolder])]);
+  await local.getByText("recorded-self",{exact:true}).waitFor();
+  expect(await encoded.getByText(leaf, {exact:true}).isVisible()).toBe(true);
+  await page.reload();
+  await local.getByText("recorded-self",{exact:true}).waitFor();
+  await encoded.getByText(leaf,{exact:true}).waitFor();
+  await fresh(async tab => {
+    await tab.goto(combined);
+    await title(tab,`Error files · ${poolName} · Local · Disks · Cyberdeck`);
+    await tab.getByText("recorded-self",{exact:true}).waitFor();
+    expect(await tab.getByText(leaf,{exact:true}).count()).toBe(1);
+  });
+  await pool.click();
+  await local.getByText("recorded-self",{exact:true}).waitFor({state:"hidden"});
+  expect(await pool.getAttribute("aria-expanded")).toBe("false");
+  await page.goBack();
+  await local.getByText("recorded-self",{exact:true}).waitFor();
+  await page.goBack();
+  await title(page,`${nestedFolder} · Encoded peer · Disks · Cyberdeck`);
+  expect(page.url()).toBe(deep);
+  expect(await pool.getAttribute("aria-expanded")).toBe("false");
+  await page.goBack();
+  await title(page,`${measuredFolder} · Encoded peer · Disks · Cyberdeck`);
+  await page.goForward();
+  await encoded.getByText(leaf,{exact:true}).waitFor();
+  await page.goForward();
+  await local.getByText("recorded-self",{exact:true}).waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(baseline + 5);
+  await page.getByRole("link",{name:"All disks"}).click();
+  await title(page,"Disks · Cyberdeck");
+  expect(await page.getByText(leaf,{exact:true}).count()).toBe(0);
+}), budget);
+
+test("Disks reports missing nodes, volumes, measured branches and access boundaries at the requested URL", () => fresh(async page => {
+  await page.goto(disksUrl({mount}));
+  await title(page,"Invalid disk link · Disks · Cyberdeck");
+  expect(page.url()).toBe(disksUrl({mount}));
+  for (const [fields, name] of [
+    [{node:"unknown"},"Machine not paired · unknown"],
+    [{node:"sleeping"},"Machine offline · Sleeping peer"],
+    [{...peerVolume,filesystem:"replaced"},"Volume not found · " + mount + " · Encoded peer"],
+    [{...peerVolume,folder:"/gone"},"Folder absent from measured breakdown · /gone · Encoded peer"],
+    [{node:"peer-a",pool:"old",panel:"errors"},"Pool not found · old · Peer A"],
+  ] as [Record<string,string>, string][]) {
+    const url = disksUrl(fields);
+    await page.goto(url);
+    await title(page, name + " · Disks · Cyberdeck");
+    expect(page.url()).toBe(url);
+  }
+  status=403;
+  await page.reload();
+  await title(page, "Disk map access denied · old · Peer A · Disks · Cyberdeck");
+  expect(await page.getByText("recorded-peer-a",{exact:true}).count()).toBe(0);
+  status=200;
+  volumesOnly=true;
+  await page.goto("about:blank");
+  await page.goto(disksUrl({...peerVolume,folder:measuredFolder}));
+  await title(page, `Disk map unavailable · ${measuredFolder} · Encoded peer · Disks · Cyberdeck`);
+  await page.goto(disksUrl(peerVolume));
+  await title(page,`${mount} · Encoded peer · Disks · Cyberdeck`);
+  volumesOnly=false;
+  status=401;
+  await page.reload();
+  await title(page,"Locked · Cyberdeck");
+}), budget);
+
+test("Disks canonicalizes one history entry and ignores late disk reads after switching nodes or leaving", () => fresh(async page => {
+  heldNode=encodedNode; heldStatus=403;
+  await page.goto(disksUrl({...peerVolume,folder:nestedFolder})+"&node=duplicate&junk=1&open=invalid");
+  await page.waitForURL(disksUrl({...peerVolume,folder:nestedFolder}));
+  while (!pending.size) await page.waitForTimeout(10);
+  const localUrl=disksUrl({filesystem,mount,folder:measuredFolder});
+  await page.evaluate(url => {location.hash=new URL(url).hash;},localUrl);
+  await title(page,`${measuredFolder} · Local · Disks · Cyberdeck`);
+  await page.getByTestId("nav-data").click();
+  await title(page,"Data · Cyberdeck");
+  heldNode="";
+  for (const release of pending) release();
+  pending.clear();
+  await page.goBack();
+  await title(page,`${measuredFolder} · Local · Disks · Cyberdeck`);
+  expect(page.url()).toBe(localUrl);
+  await page.goBack();
+  await title(page,`${nestedFolder} · Encoded peer · Disks · Cyberdeck`);
 }), budget);

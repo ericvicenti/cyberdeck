@@ -1,3 +1,4 @@
+import { diskParams, readDiskSelection } from "./disk-navigation";
 import { originalControls } from "./original-pdf";
 import { useEffect } from "react";
 import { editorMedia } from "./editor-file";
@@ -60,6 +61,7 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "disks") return { view, params: diskParams(readDiskSelection(params)) };
   if (view === "decisions") return { view, params: decisionParams(params.getAll("item"), params.get("panel") === "add") };
   if (view === "cloud") {
     const first = new URLSearchParams(params);

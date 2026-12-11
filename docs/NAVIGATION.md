@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-07. Open coverage is listed with each route owner.
+Updated 2026-12-10. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-07.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-10.md`.
 
 ## Source and rollout status
 
@@ -59,6 +59,7 @@ credentials should not be replayed from a link.
 | main / PWA / token and OAuth bootstrap | token entry, OAuth return, install manifest | Spotify OAuth restores a validated, tab-local return fragment after state verification. Callback codes are removed and cannot enter shared URLs; invalid state cannot choose a return destination. |
 | App / api / navigation | primary view, node, not-found, auth, titles | Covered, including legacy `service`→`svc`, Steam app→Vault tab. Home, Controls, Services, Projects and Data discard unused query parameters and keep one value per visible filter. Other views retain their own parameter contracts. |
 | `fleet` / Home | local/fleet overview, node links; pairing and account/reset dialogs; NetworkMap selected endpoints | Overview and node links covered. `networkFrom` / `networkTo` identify an inspected connection by host name, independent of the serving node. Selections push once; partial/whitespace links replace canonical defaults; Back/Forward, reload and fresh tabs restore both endpoints. Unknown/same-host links keep honest errors and titles; unavailable telemetry retains the requested pair. Pairing/reset/benchmark actions remain explicit and never replay from links. |
+| `disks` / Disks | capacity map target, machine, volume, measured folder branch, pool error disclosure | Links name the node and both volume identifiers. Additional open branches and pool disclosures survive focus changes. Missing measurements, offline or unknown nodes and denied maps keep their URL and title. |
 | `storage` / Storage | node, filesystem and mount identify a volume; loading, last reading, errors and retry | Added to this inventory after the November 12–13 storage changes. Canonical explicit `node=self`, first-value singleton parameters, direct/reload/new-tab/history restoration and both identity fields are covered (November 14). Missing, invalid, unpaired/offline, denied, unavailable and malformed reads have owned titles. Peer reads wait for fleet discovery; delayed/overlapping reads cannot restore old errors, replace newer readings, rename another view or lock another node. Retry retains the URL; a failed refresh preserves a visibly marked last reading. |
 | `decisions` / Decisions | expanded queue cards, Add form, answers and drafts | Card headings link to a single item. Repeated `item` parameters restore all expanded cards in stable order. `panel=add` reopens the form. Reads distinguish a missing decision, an unavailable review source, a failed queue and a locked session. Answers and draft text stay out of URLs. The queue belongs to the serving host. |
 | `controls` / Controls | control diagram, bindings/editor, reset notice | Static route/title covered where installed. Binding changes are settings, not navigation. Keyboard/gamepad mode preferences remain local. |
@@ -1742,3 +1743,12 @@ Open acceptance includes inaccessible Seed events and the live service's capped
 run listings, occupied Commander and cmux seats, physical kiosk inputs and
 Starlight’s live installation. Detached native apps manage their own UI.
 The December 7 fleet report records the specific verification boundaries.
+
+
+### December 10 — Disks
+
+Each capacity-map cell links to its volume in the fleet view. The mount label links onward to Storage on the same machine. For example, `#/disks?filesystem=tank&folder=%2Farchive%2Fphotos&mount=%2Farchive&node=peer-a` opens a measured folder and its ancestors. The node is the paired ID. An omitted node on a volume or pool means the machine serving the link.
+
+A pool link uses `pool=<name>`. Expanding its recorded error files adds `panel=errors`. Other open folders and error lists travel in sorted, repeated `open` parameters. Each value is a JSON array containing either the node and pool, or the node, filesystem, mount and deepest open folder. Only recorded results can be expanded. Opening a link never invokes **Measure now** or **Measure again**.
+
+Run `bun run build` and `bun test tests/storage-navigation.test.ts tests/drives.test.ts` to repeat the fixture checks. They cover encoded names, two machines reporting the same mount, concurrent disclosures, history, fresh opens, incomplete links, old daemons, denied reads and stale responses.
