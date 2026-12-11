@@ -12,6 +12,7 @@ wav.setUint32(4,silence.length-8,true);wav.setUint32(16,16,true);wav.setUint16(2
 const requests: string[] = [], mutations: string[] = [], errors: string[] = [];
 const browserSockets = new Set<any>();
 const browserMessages: any[] = [];
+let holdSessionIndex = false;
 let locked = false;
 let browserUnavailable = false;
 let missingLog = false, holdLog = false;
@@ -52,8 +53,8 @@ const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"1
       return Response.json({text:`${path} ${u.searchParams.get("file")}`,size:50});
     }
     if (path === "/api/control/sessions") {
-      if (u.searchParams.get("q") === "slow") await new Promise<void>(r => deferred.set("slow", r));
-      return Response.json(u.searchParams.get("q") ? [{host:"Test",tool:"cx",id:"test-session",title:u.searchParams.get("q"),cwd:"/home/test",updated:"2026-10-12",started:"2026-10-12",file:""}] : []);
+      if (holdSessionIndex) await new Promise<void>(r => deferred.set("slow", r));
+      return Response.json(["hello", "slow", "fast"].map(id => ({host:"Test",tool:"cx",id,title:id,cwd:"/home/test",updated:"2026-10-12",started:"2026-10-12",file:""})));
     }
     if (path === "/api/decisions") return Response.json({ items: decisionItems, errors: {} });
     if (path === "/api/repos") return Response.json([]);
@@ -208,7 +209,7 @@ test("project selection canonicalizes once, supports Back, and never substitutes
 
 test("Agents run/log/filter/handoff state survives fresh links and history", async () => {
   await go("agents?run=run-b&log=worker.log&q=hello&host=Test&tool=cx&handoff=1");
-  await page.getByTestId("run-log").filter({hasText:"worker.log"}).waitFor(); await title("run-b · worker.log · Agents · Cyberdeck");
+  await page.getByTestId("run-log").filter({hasText:"worker.log"}).waitFor(); await title("Search: hello · Test · cx · Handoff · run-b · worker.log · Agents · Cyberdeck");
   expect(await page.getByTestId("session-search").inputValue()).toBe("hello"); await page.getByText("test notes",{exact:true}).waitFor();
   await page.getByRole("button",{name:"reviewer.log",exact:true}).click(); await page.getByTestId("run-log").filter({hasText:"reviewer.log"}).waitFor();
   await page.goBack(); await page.getByTestId("run-log").filter({hasText:"worker.log"}).waitFor();
@@ -217,10 +218,16 @@ test("Agents run/log/filter/handoff state survives fresh links and history", asy
 });
 
 test("late session searches cannot replace a newer search", async () => {
-  await go("agents?tool=cx&q=slow"); while(!deferred.has("slow")) await new Promise(r=>setTimeout(r,10));
-  await page.getByTestId("session-search").fill("fast"); await page.getByText("fast",{exact:true}).waitFor();
-  deferred.get("slow")!(); deferred.delete("slow"); await settle();
-  expect(await page.getByText("slow",{exact:true}).count()).toBe(0); expect(await param("q")).toBe("fast");
+  holdSessionIndex = true;
+  try {
+    await go("agents?tool=cx&q=slow"); while(!deferred.has("slow")) await new Promise(r=>setTimeout(r,10));
+    await page.getByTestId("session-search").fill("fast");
+    holdSessionIndex = false;
+    deferred.get("slow")!(); deferred.delete("slow");
+    await page.locator('[title="fast"]').waitFor();
+    expect(await page.locator('[title="slow"]').count()).toBe(0);
+    expect(await param("q")).toBe("fast");
+  } finally { holdSessionIndex=false; deferred.get("slow")?.(); deferred.delete("slow"); }
 });
 
 test("Data filters and cmux surfaces restore without sending terminal input", async () => {
@@ -1644,3 +1651,63 @@ test("Projects repository pages fit desktop and phone widths", async () => {
     }
   }
 }, 90000);
+
+test("Agents session pages restore across fresh tabs, reload, search edits and history", async () => {
+  const rows = Array.from({length:164}, (_,i) => ({
+    host:"Test",tool:"cx",id:"session-" + i,title:"Indexed session " + i,cwd:"/home/test",updated:new Date(2026,0,1,0,0,i).toISOString(),
+  }));
+  const fakeIndex = (tab: Page) => tab.route("**/api/control/sessions", route => route.fulfill({json:rows}));
+  await fakeIndex(page);
+  await go("agents?run=run-a&tool=cx&host=Test&page=02&page=30&unknown=1");
+  await page.locator('[title="Indexed session 83"]').waitFor();
+  await title("Page 2 · Test · cx · run-a · worker.log · Agents · Cyberdeck");
+  expect(await param("page")).toBe("2"); expect(await param("unknown")).toBeNull();
+  const link=page.url();
+  await page.reload(); await page.locator('[title="Indexed session 83"]').waitFor();
+  const tab = await browser.newPage();
+  try {
+    await fakeIndex(tab); await tab.goto(link);
+    await tab.locator('[title="Indexed session 83"]').waitFor();
+    expect(await tab.getByLabel("Session host").inputValue()).toBe("Test");
+  } finally { await tab.close(); }
+  const pages=page.getByRole("navigation",{name:"Session pages"});
+  await pages.getByRole("link",{name:"Next page"}).click();
+  await page.locator('[title="Indexed session 0"]').waitFor();
+  expect(await param("page")).toBe("3");
+  await page.goBack(); await page.locator('[title="Indexed session 83"]').waitFor();
+  await page.getByTestId("session-search").fill("session 161");
+  await page.locator('[title="Indexed session 161"]').waitFor();
+  expect(await param("page")).toBeNull();
+  await page.goBack(); await page.locator('[title="Indexed session 83"]').waitFor();
+  expect(page.url()).toBe(link);
+  await page.getByRole("checkbox",{name:"follow",exact:true}).uncheck();
+  expect(await param("follow")).toBe("0");
+  await page.reload(); await page.locator('[title="Indexed session 83"]').waitFor();
+  expect(await page.getByRole("checkbox",{name:"follow",exact:true}).isChecked()).toBe(false);
+  await go("agents?run=run-a&tool=cx&host=Unknown&page=2");
+  await title("Session page not found · Page 2 · Unknown · cx · run-a · worker.log · Agents · Cyberdeck");
+  expect(await page.getByLabel("Session host").inputValue()).toBe("Unknown");
+  expect(await page.getByRole("link",{name:"First page"}).isVisible()).toBe(true);
+}, 60000);
+
+test("Agents partial session indexes keep page links and archived conversations open on the reporting node", async () => {
+  let failed = true;
+  await page.route("**/api/control/overview", route => route.fulfill({status:404,json:{error:"Deck is on a peer"}}));
+  await page.route("**/proxy/cloud/chatgpt/conversations", route => route.fulfill({json:[{host:"Test",tool:"chatgpt",title:"Saved thread",id:"conversation-b",updated:"2026-12-01",cwd:""}]}));
+  await page.route("**/proxy/cloud/claude/conversations", route => route.fulfill(failed ? {status:403,json:{error:"Denied"}} : {json:[]}));
+  await go("agents?tool=cloud&page=2&run=run-a");
+  await page.getByText(/Claude access denied/).waitFor();
+  await title("Session page unconfirmed · Page 2 · cloud · run-a · worker.log · Agents · Cyberdeck");
+  const link=page.url();
+  failed=false;
+  await page.getByRole("button",{name:"Retry session indexes"}).click();
+  await title("Session page not found · Page 2 · cloud · run-a · worker.log · Agents · Cyberdeck");
+  expect(page.url()).toBe(link);
+  await page.getByRole("link",{name:"First page"}).click();
+  const saved=page.getByRole("link",{name:"Saved thread"});
+  expect(await saved.getAttribute("href")).toBe("#/cloud?conversation=conversation-b&node=peer-a");
+  await saved.click(); await page.getByText("Body for conversation-b",{exact:true}).waitFor();
+  expect(await param("node")).toBe("peer-a");
+  await page.goBack(); await saved.waitFor();
+  expect(mutations).toEqual([]);
+}, 60000);

@@ -16,6 +16,7 @@ export const VIEW_NAMES: Record<string, string> = {
 
 const primaryFilters = new Map<string, string[]>([
   ["controls", []], ["fleet", ["networkFrom", "networkTo"]],
+  ["agents", ["run", "task", "log", "follow", "handoff", "project", "q", "host", "tool", "page"]],
   ["projects", ["p", "q", "page"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q", "page"]],
 ]);
 
@@ -45,7 +46,13 @@ export function readRoute(hash = location.hash): Route {
     params.delete("page");
     params.delete("q");
   }
-  if ((view === "data" || view === "projects") && params.has("page")) {
+  if (view === "agents") {
+    if (!["reviewer.log", "result.md"].includes(params.get("log") || "")) params.delete("log");
+    if (!["cc", "cx", "cloud"].includes(params.get("tool") || "")) params.delete("tool");
+    if (params.get("handoff") !== "1") params.delete("handoff");
+    if (params.get("follow") !== "0") params.delete("follow");
+  }
+  if ((view === "data" || view === "projects" || view === "agents") && params.has("page")) {
     const value = params.get("page")!;
     const page = Number(value);
     if (/^\d+$/.test(value) && Number.isSafeInteger(page) && page > 1) params.set("page", String(page));

@@ -1,8 +1,9 @@
 import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiOn, postOn, wsUrl, navigate, ApiError } from "../lib/api";
+import { useAgentSessions, matchesSession } from "../lib/agent-sessions";
+import { readPrivateNode, postOn, wsUrl, navigate, ApiError } from "../lib/api";
 import { openTerminal, launchCmd, resumeCmd, shq } from "../lib/terms";
-import { type Session, type Run, type Task, pill, isoAgo, duration, fleetPath, homePath } from "../lib/control";
+import { type Run, type Task, pill, isoAgo, duration, fleetPath, homePath } from "../lib/control";
 import { useHostTargets, openOnHost, resolveHost } from "../lib/hosts";
 import { useFleet, useOverview, projectDirs } from "../lib/fleet";
 import { NodePicker } from "../components/NodePicker";
@@ -20,7 +21,12 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
   const { targets } = useFleet();
   const deckNode = source?.node ?? "";
   const deckName = source?.node ? source.nodeName : (targets[0]?.name ?? "this machine");
-  const [collab, setCollab] = useState<Collab | null>(null);
+  const [collabRead, setCollabRead] = useState<{ node: string; data?: Collab; error?: string }>();
+  const [collabAttempt, setCollabAttempt] = useState(0);
+  const collab = collabRead?.node === source?.node ? collabRead?.data : undefined;
+  const collabError = collabRead?.node === source?.node ? collabRead?.error : undefined;
+  const lockOwner = useRef(onLocked);
+  lockOwner.current = onLocked;
   const [msg, setMsg] = useState<string | null>(null);
   const showHandoff = params.get("handoff") === "1";
   const runId = params.get("run") ?? "";
@@ -30,19 +36,27 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
   const setLogFile = (log: string) => updateParams({ log: log === "worker.log" ? null : log });
   const [logResult, setLogResult] = useState({ key: "", text: "", size: 0, error: "" });
   const routeKey = routeHash("agents", params);
-  useEffect(() => {
-    const raw = params.get("log");
-    if (location.hash === routeKey && raw !== null && (raw === "worker.log" || !LOGS.some(file => file === raw))) updateParams({ log: null }, "replace");
-  }, [routeKey]);
-  const [follow, setFollow] = useState(true);
+  const follow = params.get("follow") !== "0";
   const logRef = useRef<HTMLPreElement>(null);
   // sessions
   const q = params.get("q") ?? "", host = params.get("host") ?? "", tool = params.get("tool") ?? "";
-  const setQ = (q: string) => updateParams({ q }, "edit");
-  const setHost = (host: string) => updateParams({ host });
-  const setTool = (tool: string) => updateParams({ tool });
-  const sessionsRequest = useRef(0);
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const setQ = (q: string) => updateParams({ q, page: null }, "edit");
+  const setHost = (host: string) => updateParams({ host, page: null });
+  const setTool = (tool: string) => updateParams({ tool, page: null });
+  const { result: sessionIndex, retry: retrySessions } = useAgentSessions(source?.node, tool, onLocked);
+  const sessions = useMemo(() => {
+    const needle = q.toLowerCase();
+    return (sessionIndex?.rows ?? []).filter(row => matchesSession(row, host, tool, needle));
+  }, [sessionIndex, host, tool, q]);
+  const page = Number(params.get("page") || 1);
+  const pageSize = 80;
+  const pages = Math.max(1, Math.ceil(sessions.length / pageSize));
+  const pageProblem = sessionIndex && page > pages ? (sessionIndex.errors.length ? "Session page unconfirmed" : "Session page not found") : "";
+  const pageHref = (value: number) => {
+    const next = new URLSearchParams(params);
+    if (value > 1) next.set("page", String(value)); else next.delete("page");
+    return routeHash("agents", next);
+  };
   const [pulling, setPulling] = useState<string | null>(null);
   // add task form
   const [form, setForm] = useState({ title: "", project: params.get("project") ?? "", host: "", worker: "cx", body: "" });
@@ -60,45 +74,43 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
   /** The node that answers for a fleet host: "" here, a paired node id, or null (ssh only / unreachable). */
   const nodeFor = (hostName: string): string | null => { const r = resolveHost({ host: hostName, me, hosts, nodes }); return r.kind === "local" ? "" : r.kind === "node" ? r.id : null; };
 
-  const loadCollab = async () => {
-    if (!source) return;
-    try { setCollab(await apiOn<Collab>(deckNode, "/api/control/collab")); } catch (e) { if (e instanceof ApiError && e.status === 401) onLocked(); }
-  };
   useEffect(() => {
-    loadCollab();
-    const iv = setInterval(loadCollab, 20_000);
-    if (deckNode !== "" || !source) return () => clearInterval(iv);
-    const ws = new WebSocket(wsUrl("/api/events"));
-    ws.onmessage = (m) => { try { const ev = JSON.parse(m.data); if (ev.kind === "collab" || ev.kind === "services") { refresh(); loadCollab(); } } catch {} };
-    return () => { clearInterval(iv); ws.close(); };
-  }, [source?.node]);
-  const load = () => { refresh(); loadCollab(); };
-
-  const loadSessions = async () => {
     if (!source) return;
-    const request = ++sessionsRequest.current;
-    const p = new URLSearchParams();
-    if (q) p.set("q", q);
-    if (host) p.set("host", host);
-    if (tool && tool !== "cloud") p.set("tool", tool);
-    let rows: Session[] = [];
-    if (tool !== "cloud") { try { rows = await apiOn<Session[]>(deckNode, `/api/control/sessions?${p}`); } catch {} }
-    if (!tool || tool === "cloud") {
-      // archived cloud conversations (chatgpt / claude.ai) live beside the cc/cx index
-      for (const prov of ["chatgpt", "claude"]) { try { const c = await apiOn<Session[]>(deckNode, `/api/cloud/${prov}/conversations?q=${encodeURIComponent(q)}`); rows.push(...c.filter((s) => !host || s.host === host)); } catch {} }
-      rows.sort((a, b) => b.updated.localeCompare(a.updated));
-    }
-    if (request === sessionsRequest.current) setSessions(rows);
-  };
-  useEffect(() => { const t = setTimeout(loadSessions, 250); return () => { clearTimeout(t); sessionsRequest.current++; }; }, [q, host, tool, ov?.fleetDir, source?.node]);
+    const controller = new AbortController();
+    let generation = 0;
+    const loadCollab = async () => {
+      const request = ++generation;
+      const current = () => !controller.signal.aborted && request === generation;
+      try {
+        const data = await readPrivateNode<Collab>(deckNode, "/api/control/collab", AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]));
+        if (!Array.isArray(data?.runs) || !Array.isArray(data.tasks)) throw new Error("Invalid collaboration index");
+        if (current()) setCollabRead({ node: deckNode, data });
+      } catch (e) {
+        if (!current()) return;
+        if (e instanceof ApiError && e.status === 401) lockOwner.current();
+        setCollabRead({ node: deckNode, error: e instanceof ApiError && e.status === 403 ? "Collaboration access denied" : "Collaboration unavailable" });
+      }
+    };
+    void loadCollab();
+    const iv = setInterval(loadCollab, 20_000);
+    const ws = deckNode === "" ? new WebSocket(wsUrl("/api/events")) : null;
+    if (ws) ws.onmessage = (m) => { try { const ev = JSON.parse(m.data); if (ev.kind === "collab" || ev.kind === "services") { refresh(); void loadCollab(); } } catch {} };
+    return () => { controller.abort(); clearInterval(iv); ws?.close(); };
+  }, [source?.node, collabAttempt]);
+  const load = () => { refresh(); setCollabAttempt(n => n + 1); };
 
   const runs = collab?.runs ?? [];
   const run = runId ? runs.find((r) => r.id === runId) : (focusTask ? runs.find(r => r.task === focusTask) : runs[0]);
   const missingTask = collab && focusTask && !collab.tasks.some(t => t.id === focusTask) && !runs.some(r => r.task === focusTask);
-  const logKey = `${run?.id || ""}:${logFile}`;
+  const logNode = run ? (nodeFor(run.host) ?? deckNode) : deckNode;
+  const logKey = JSON.stringify([logNode, run?.id, logFile]);
   const log = logResult.key === logKey ? logResult : { key: "", text: "", size: 0, error: "" };
   useEffect(() => { if (location.hash === routeKey && run && !runId) updateParams({ run: run.id }, "replace"); }, [run?.id, runId, routeKey]);
-  useRouteTitle(location.hash !== routeKey ? undefined : err && !ov ? "Agents unavailable" : missingTask ? "Task not found · Agents" : collab && runId && !run ? "Run not found · Agents" : run ? `${run.id} · ${log.error || logFile} · Agents` : undefined);
+  const selectedRun = collabError || (missingTask ? "Task not found" : collab && runId && !run ? "Run not found" :
+    run ? `${run.id} · ${log.error || logFile}` : focusTask || runId);
+  const sessionTitle = [pageProblem || sessionIndex?.errors.join(" · "), page > 1 && `Page ${page}`, q && `Search: ${q}`, host, tool].filter(Boolean).join(" · ");
+  const title = err && !ov ? "Agents unavailable" : [sessionTitle, showHandoff && "Handoff", selectedRun, "Agents"].filter(Boolean).join(" · ");
+  useRouteTitle(location.hash === routeKey ? title : undefined);
   useEffect(() => {
     if (location.hash !== routeKey || !focusTask || !collab) return;
     const r = runs.find((x) => x.task === focusTask);
@@ -107,13 +119,12 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
   }, [focusTask, collab?.tasks.length]);
   // Run logs live in ~/.fleet/runs on the host that ran the task: read them from that machine
   // when it is reachable, else from wherever the Deck was read (which may only have the index).
-  const logNode = run ? (nodeFor(run.host) ?? deckNode) : deckNode;
   useEffect(() => {
     if (!run) return;
     let alive = true, request = 0;
     const fetchLog = async () => {
       const current = ++request;
-      try { const l = await apiOn<{ text: string; size: number }>(logNode, `/api/control/collab/runs/${run.id}/log?file=${logFile}&tail=60000`); if (alive && current === request) setLogResult({ ...l, key: logKey, error: "" }); } catch (e) { if (alive && current === request) { if (e instanceof ApiError && e.status === 401) onLocked(); setLogResult({ key: logKey, text: "", size: 0, error: e instanceof ApiError && e.status === 404 ? "Log not found" : "Log unavailable" }); } }
+      try { const l = await readPrivateNode<{ text: string; size: number }>(logNode, `/api/control/collab/runs/${encodeURIComponent(run.id)}/log?file=${logFile}&tail=60000`); if (alive && current === request) setLogResult({ ...l, key: logKey, error: "" }); } catch (e) { if (alive && current === request) { if (e instanceof ApiError && e.status === 401) onLocked(); setLogResult({ key: logKey, text: "", size: 0, error: e instanceof ApiError && e.status === 404 ? "Log not found" : e instanceof ApiError && e.status === 403 ? "Log access denied" : "Log unavailable" }); } }
     };
     fetchLog();
     const iv = setInterval(fetchLog, run.status === "running" ? 3000 : 30000);
@@ -135,7 +146,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
     setMsg(`Cannot run ${t.id}: ${r.kind === "none" ? r.reason : `${t.host} is not reachable`}`);
   };
   const agentHosts = useMemo(() => (ov?.status?.hosts ?? []).filter((h) => h.roles.includes("agents")).map((h) => h.name), [ov]);
-  const sessionHosts = useMemo(() => Array.from(new Set(sessions.map((s) => s.host))).sort(), [sessions]);
+  const sessionHosts = useMemo(() => Array.from(new Set([host, ...(sessionIndex?.rows ?? []).map(s => s.host)].filter(Boolean))).sort(), [host, sessionIndex]);
   const runnerName = deckName;
 
   return (
@@ -148,6 +159,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
           </div>
           {msg && <span className="text-[11px] text-zinc-400" data-testid="agents-msg">{msg}</span>}
         </header>
+        {collabError && <p role="alert">{collabError} <button className="text-sky-400" onClick={() => setCollabAttempt(n => n + 1)}>Retry collaboration</button></p>}
         {collab && runId && !run && <p role="alert">Run not found: {runId}</p>}
         {missingTask && <p role="alert">Task not found: {focusTask}</p>}
         {err && !ov && <div className="mt-6 hud-card p-6 text-sm text-zinc-400">{err}</div>}
@@ -203,7 +215,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
                 </div>
               }
             >
-              {(collab?.tasks ?? []).length === 0 && <Empty>No tasks in the queue. Add one below; the worker agent does it, the reviewer checks it, and you see both logs here.</Empty>}
+              {collab && collab.tasks.length === 0 && <Empty>No tasks in the queue. Add one below; the worker agent does it, the reviewer checks it, and you see both logs here.</Empty>}
               {(collab?.tasks ?? []).map((t) => {
                 const tr = runs.find((r) => r.task === t.id);
                 const proj = ov.projects.find((p) => p.slug === t.project);
@@ -250,7 +262,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
 
             {/* runs */}
             <Panel title={`Runs (${runs.length})`}>
-              {runs.length === 0 && <Empty>No runs yet.</Empty>}
+              {collab && runs.length === 0 && <Empty>No runs yet.</Empty>}
               <div className="grid gap-3 md:grid-cols-[320px_1fr]">
                 <div className="max-h-[420px] overflow-auto">
                   {runs.map((r) => (
@@ -271,7 +283,7 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
                         <button key={f} onClick={() => setLogFile(f)} className={`rounded-md px-2 py-1 text-[11px] ${logFile === f ? "bg-zinc-800 text-zinc-100" : "text-zinc-500 hover:text-zinc-300"}`}>{f}</button>
                       ))}
                       <span className="ml-auto text-[10px] text-zinc-600" title={`log read from ${targets.find((t) => t.id === logNode)?.name ?? run.host}`}>{run.id} · {(log.size / 1024).toFixed(0)} KB</span>
-                      <label className="ml-2 flex items-center gap-1 text-[10px] text-zinc-500"><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />follow</label>
+                      <label className="ml-2 flex items-center gap-1 text-[10px] text-zinc-500"><input type="checkbox" checked={follow} onChange={(e) => updateParams({ follow: e.target.checked ? null : "0" })} />follow</label>
                       <button onClick={() => openOn(run.host, run.dir, `tail -n 200 -f ${shq(`${run.dir}/${logFile === "result.md" ? "result.md" : logFile}`)}`, `log ${run.task}`)} className="ml-2 rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800" title={`tail this log in a terminal on ${run.host}`}>Open in terminal on {run.host}</button>
                     </div>
                     {log.error ? <p role="alert" className="mt-2">{log.error}: {logFile}</p> : log.key !== logKey ? <p role="status" className="mt-2">Loading log…</p> : logFile === "result.md" ? (
@@ -290,37 +302,47 @@ export function Agents({ params, onLocked }: { params: URLSearchParams; onLocked
               right={
                 <div className="flex items-center gap-2">
                   <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="search title, path, id" data-testid="session-search" className="w-48 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-100 outline-none focus:border-zinc-500" />
-                  <select value={host} onChange={(e) => setHost(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300"><option value="">all hosts</option>{sessionHosts.map((h) => <option key={h} value={h}>{h}</option>)}</select>
-                  <select value={tool} onChange={(e) => setTool(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300"><option value="">cc + cx + cloud</option><option value="cc">cc</option><option value="cx">cx</option><option value="cloud">cloud (chatgpt, claude)</option></select>
+                  <select aria-label="Session host" value={host} onChange={(e) => setHost(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300"><option value="">all hosts</option>{sessionHosts.map((h) => <option key={h} value={h}>{h}</option>)}</select>
+                  <select aria-label="Session tool" value={tool} onChange={(e) => setTool(e.target.value)} className="rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300"><option value="">cc + cx + cloud</option><option value="cc">cc</option><option value="cx">cx</option><option value="cloud">cloud (chatgpt, claude)</option></select>
                 </div>
               }
             >
-              {sessions.length === 0 && <Empty>No sessions match.</Empty>}
-              {sessions.slice(0, 80).map((s) => {
+              {!sessionIndex && <p role="status">Reading session indexes…</p>}
+              {!!sessionIndex?.errors.length && <p role="status" className="text-xs text-amber-400">{sessionIndex.errors.join(" · ")} <button onClick={retrySessions} className="text-sky-400">Retry session indexes</button></p>}
+              {pageProblem && <p role="status">{pageProblem}</p>}
+              {sessionIndex && !sessionIndex.errors.length && !sessions.length && !pageProblem && <Empty>No sessions match.</Empty>}
+              {sessions.slice((page - 1) * pageSize, page * pageSize).map((s) => {
+                const sessionTool = s.tool;
                 const here = s.host.toLowerCase() === me.toLowerCase();
                 const browseNode = here ? "" : nodeFor(s.host);
                 return (
-                <Row key={`${s.host}-${s.id}`}>
+                <Row key={JSON.stringify([s.host,s.tool,s.id])}>
                   <span className="w-16 shrink-0 text-[11px] text-zinc-400"><HostLink host={s.host} /></span>
-                  <span className={`shrink-0 rounded px-1 text-[10px] ${s.tool === "cc" ? "bg-orange-500/15 text-orange-300" : s.tool === "cx" ? "bg-sky-500/15 text-sky-300" : (s.tool as string) === "chatgpt" ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>{(s.tool as string) === "claude-web" ? "claude" : s.tool}</span>
+                  <span className={`shrink-0 rounded px-1 text-[10px] ${s.tool === "cc" ? "bg-orange-500/15 text-orange-300" : s.tool === "cx" ? "bg-sky-500/15 text-sky-300" : s.tool === "chatgpt" ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>{s.tool === "claude-web" ? "claude" : s.tool}</span>
                   <span className="w-14 shrink-0 text-[10px] text-zinc-500">{isoAgo(s.updated)}</span>
-                  <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-200" title={s.title}>{s.title}</span>
-                  {browseNode !== null ? (
+                  {s.tool === "chatgpt" || s.tool === "claude-web"
+                    ? <a className="min-w-0 flex-1 truncate text-[12px] text-sky-300" title={s.title} href={routeHash("cloud", { conversation: s.id, ...(s.tool === "claude-web" ? { provider: "claude" } : {}), ...(deckNode ? { node: deckNode } : {}) })}>{s.title}</a>
+                    : <span className="min-w-0 flex-1 truncate text-[12px] text-zinc-200" title={s.title}>{s.title}</span>}
+                  {browseNode !== null && s.cwd ? (
                     <button onClick={() => navigate("files", { path: s.cwd, node: browseNode })} className="hidden w-44 truncate text-left font-mono text-[10px] text-zinc-600 hover:text-sky-400 md:inline" title={`browse this directory on ${s.host}`}>{homePath(s.cwd)}</button>
                   ) : <span className="hidden w-44 truncate font-mono text-[10px] text-zinc-600 md:inline">{homePath(s.cwd)}</span>}
                   <span className="hidden w-24 truncate font-mono text-[10px] text-zinc-700 lg:inline">{s.id}</span>
-                  {s.tool !== "cc" && s.tool !== "cx" ? (
-                    <button onClick={() => navigate("cloud", { profile: (s.tool as string) === "chatgpt" ? "chatgpt" : "claude", url: (s as Session & { url?: string }).url ?? "", node: deckNode || undefined })} className="shrink-0 rounded border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/10" title={`open the archived conversation live in ${deckName}'s browser`}>Open in Cloud</button>
+                  {sessionTool !== "cc" && sessionTool !== "cx" ? (
+                    <button onClick={() => navigate("cloud", { profile: s.tool === "chatgpt" ? "chatgpt" : "claude", url: s.url ?? "", node: deckNode || undefined })} className="shrink-0 rounded border border-emerald-500/30 px-2 py-0.5 text-[10px] text-emerald-300 hover:bg-emerald-500/10" title={`open the archived conversation live in ${deckName}'s browser`}>Open in Cloud</button>
                   ) : (
-                  <button onClick={() => openOn(s.host, s.cwd, resumeCmd(s.tool, s.id), `${s.tool} ${s.title.slice(0, 18)}`)} data-testid="session-resume" className="shrink-0 rounded border border-sky-500/30 px-2 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/10" title={here ? "resume in a terminal here" : `resume in a terminal on ${s.host} (natively on a paired node, else over ssh)`}>{here ? "Resume here" : `Resume on ${s.host}`}</button>
+                  <button onClick={() => openOn(s.host, s.cwd, resumeCmd(sessionTool, s.id), `${s.tool} ${s.title.slice(0, 18)}`)} data-testid="session-resume" className="shrink-0 rounded border border-sky-500/30 px-2 py-0.5 text-[10px] text-sky-300 hover:bg-sky-500/10" title={here ? "resume in a terminal here" : `resume in a terminal on ${s.host} (natively on a paired node, else over ssh)`}>{here ? "Resume here" : `Resume on ${s.host}`}</button>
                   )}
-                  {!here && s.tool !== "chatgpt" as string && (s.tool as string) !== "claude-web" && (
+                  {!here && (s.tool === "cc" || s.tool === "cx") && (
                     <button disabled={pulling === s.id} onClick={() => { setPulling(s.id); act(`Pull ${s.id.slice(0, 8)} to ${targets[0]?.name ?? "this machine"}`, () => postOn("", "/api/control/sessions/pull", { id: s.id })).finally(() => setPulling(null)); }} className="shrink-0 rounded border border-zinc-700 px-2 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-800 disabled:opacity-40" title={`copy the transcript to ${targets[0]?.name ?? "this machine"} so it can be resumed here`}>{pulling === s.id ? "…" : "Pull here"}</button>
                   )}
                 </Row>
                 );
               })}
-              {sessions.length > 80 && <div className="pt-2 text-[10px] text-zinc-600">showing 80 of {sessions.length}; narrow the search</div>}
+              {sessionIndex && (pages > 1 || page > 1) && <nav aria-label="Session pages" className="flex items-center gap-3 pt-2 text-xs">
+                {page > 1 && <a href={pageHref(pageProblem ? 1 : page - 1)} className="text-sky-400">{pageProblem ? "First page" : "Previous page"}</a>}
+                {!pageProblem && <span>Page {page} of {pages}</span>}
+                {page < pages && <a href={pageHref(page + 1)} className="text-sky-400">Next page</a>}
+              </nav>}
             </Panel>
           </div>
         )}
