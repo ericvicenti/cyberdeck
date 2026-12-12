@@ -301,3 +301,16 @@ test("a genuinely empty fleet still defaults to New without replaying a command"
   for (const node of Object.keys(answers)) answers[node] = { sessions: [] };
   await page.goto(href()); await title(page, "New session on Local"); expect(await param(page, "new")).toBe("1"); expect(creations).toEqual([]);
 }), 30000);
+
+test("opening New above a terminal keeps its socket and receives its exit while the form owns the title", () => fresh(async page => {
+  await page.goto(href("session=local")); await waitAttachment(page);
+  const count = attaches;
+  await page.getByTestId("term-new").click(); await title(page, "New session on Local");
+  expect(attachments.size).toBe(1);
+  for (const ws of attachments) ws.send(JSON.stringify({t:"exit",code:12}));
+  await page.getByTestId("term-exited").waitFor({state:"attached"});
+  expect(await page.title()).toBe("New session on Local · Cyberdeck");
+  await page.goBack(); await title(page, "Exited · Local shell · Local · Sessions");
+  await page.getByText("session exited (12)").waitFor();
+  expect(attaches).toBe(count);
+}), 30000);

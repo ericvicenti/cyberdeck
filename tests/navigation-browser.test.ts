@@ -26,7 +26,7 @@ const decisionItems = ["alpha", "beta"].map(id => ({
 }));
 const projects = ["alpha", "beta"].map(slug => ({ slug, name: slug === "alpha" ? "Alpha project" : "Beta project", status: "active", depth: 0, parent: null, repos: [], hosts: ["Test"], links: [], body: `# ${slug}`, file: `projects/${slug}/index.md` }));
 const runs = ["run-a", "run-b"].map(id => ({ id, task: id === "run-a" ? "T-1" : "T-2", title: id, host: "Test", startedAt: "2026-10-12T00:00:00Z", finishedAt: "2026-10-12T00:01:00Z", status: "done", step: "done", verdict: "pass", dir: `/runs/${id}` }));
-const overview = { fleetDir: "/home/test/Code/Deck", status: { host: "Test", time: "", hosts: [{name:"Test",roles:[],kind:"laptop",os:"macos",online:true,cyberdeck:null}], repo: { branch: "test", dirty: 0 }, handoffOpen: 0, sessionsIndexed: 0 }, projects, todo: { sections: [] }, handoff: [{file:"handoff/test-cx.md",host:"Test",agent:"cx",text:"test notes"}], collab: { tasks: [], runs, auto: false }, services: { probedAt: null, rows: [] } };
+const overview = { fleetDir: "/home/test/Code/Deck", status: { host: "Test", time: "", hosts: [{name:"Test",roles:[],kind:"laptop",os:"macos",online:true,cyberdeck:null}], repo: { branch: "test", dirty: 0 }, handoffOpen: 0, sessionsIndexed: 0 }, projects, todo: { sections: [] }, handoff: [{file:"handoff/test-cx.md",host:"Test",agent:"cx",text:"test notes"}], collab: { tasks: [], runs, auto: false }, services: { probedAt: "2026-12-10T09:00:00Z", rows: [] } };
 const entry = (name: string, size = 1) => ({ name, size, type: "file", mtime: size, mode: 0o644, uid: 1, gid: 1, nlink: 1, ino: size, hidden: name.startsWith("."), target: null, targetType: null });
 const session = (id: string) => ({ id, title: `Shell ${id}`, cwd: "/home/test", cmd: null, tool: "shell", prompt: null, runner: "pty", state: "running", createdAt: 1, exitedAt: null, exitCode: null, clients: 0, lastOutputAt: null, bells: 0, busy: false });
 const server = Bun.serve<{legacy:boolean;terminal?:boolean}>({port:0,hostname:"127.0.0.1",async fetch(req, server) {
@@ -1769,3 +1769,179 @@ test("Markdown references open the source machine's document and exact heading t
   await title(`Lines 7–8 · ${path} · Editor · Peer A · Cyberdeck`);
   expect(mutations).toEqual([]);
 }, 60000);
+
+const serviceInventory = {
+  ...overview,
+  projects: projects.map(project => ({...project, services:["*/*"]})),
+  status: {...overview.status, hosts: ["Test", "West"].map(name => ({...overview.status.hosts[0], name}))},
+  services: {probedAt: "2026-12-10T09:00:00Z", rows: [
+    {host:"Test", service:"db #1", type:"http", ok:false, state:"down"},
+    {host:"Test", service:"db #1", type:"systemd", ok:true, state:"running"},
+    {host:"West", service:"db #1", type:"http", ok:true, state:"up"},
+    {host:"Test", service:"sidecar", type:"systemd", ok:true, state:"running"},
+  ]},
+};
+const typedService = "#/services?host=Test&svc=db+%231&type=http";
+const serveInventory = (tab: Page) => tab.route("**/control/overview", route => route.fulfill({json: serviceInventory}));
+
+test("Services links distinguish the same name across types and hosts through reload, history and fresh tabs", async () => {
+  const writes = mutations.length;
+  await serveInventory(page);
+  await go("services?svc=db+%231");
+  const links = page.locator("a[href*='svc=db'][href*='type=']");
+  await links.first().waitFor();
+  expect(await links.count()).toBe(3);
+  expect(await page.getByText("sidecar", {exact:true}).count()).toBe(0);
+  const before = await page.evaluate(() => history.length);
+  const http = page.locator(`a[href="${typedService}"]`);
+  await http.focus(); await page.keyboard.press("Enter");
+  await title("Test / db #1 / http · Services · Cyberdeck");
+  expect(await links.count()).toBe(1);
+  expect(await http.getAttribute("aria-current")).toBe("location");
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await http.click(); expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await page.goBack(); await title("db #1 · Services · Cyberdeck"); expect(await links.count()).toBe(3);
+  await page.goForward(); await page.reload(); await title("Test / db #1 / http · Services · Cyberdeck");
+  const tab = await browser.newPage();
+  try {
+    await serveInventory(tab); await tab.goto(page.url());
+    await tab.locator('a[aria-current="location"]').waitFor();
+    expect(await tab.title()).toBe(await page.title());
+  } finally { await tab.close(); }
+  await go("services?host=west&service=db+%231&junk=0");
+  await title("West / db #1 / http · Services · Cyberdeck");
+  expect(await hash()).toBe("#/services?host=West&svc=db+%231&type=http");
+  expect(mutations.length).toBe(writes);
+});
+
+test("Services links from Projects and Desk reuse the exact row address", async () => {
+  await serveInventory(page);
+  await go("projects?p=alpha");
+  await page.locator(`a[href="${typedService}"]`).click();
+  await title("Test / db #1 / http · Services · Cyberdeck");
+  await page.goBack(); await title("Alpha project · Projects · Cyberdeck");
+  await go("desk?tab=services");
+  const source = page.getByTestId("glance-services").locator(`a[href="${typedService}"]`);
+  await source.click(); await title("Test / db #1 / http · Services · Cyberdeck");
+  await page.goBack(); await title("Services · Desk · Cyberdeck");
+  await source.waitFor();
+});
+
+test("Services preserves the selected address across incomplete, denied and recovered inventory reads", async () => {
+  let mode = "unprobed";
+  const writes = mutations.length;
+  await page.route("**/control/overview", route => {
+    if (mode === "denied") return route.fulfill({status:403,json:{error:"Service inventory denied"}});
+    const data = mode === "unprobed" ? {...overview, services:null} :
+      mode === "offline" ? {...overview, status:{...overview.status,hosts:[{...overview.status.hosts[0], online:false}]}} :
+      mode === "partial" ? {...overview, status:null} : serviceInventory;
+    return route.fulfill({json:data});
+  });
+  await go(typedService.slice(2));
+  for (const [state, text] of [["unprobed","No service probe"],["offline","unreachable host"],["partial","Host inventory unavailable"],["denied","inventory denied"]]) {
+    mode = state;
+    if (state !== "unprobed") await page.getByRole("button",{name:"Retry reading"}).click();
+    await page.getByRole("alert").filter({hasText:text}).waitFor();
+    await title("Services unavailable · Cyberdeck");
+    expect(await hash()).toBe(typedService);
+  }
+  const before = await page.evaluate(() => history.length);
+  mode = "ok"; await page.getByRole("button",{name:"Retry reading"}).click();
+  await page.locator('a[aria-current="location"]').waitFor();
+  await title("Test / db #1 / http · Services · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(before);
+  await page.evaluate(() => {location.hash = "#/services?host=Test&svc=sidecar&type=no-such-type";});
+  await title("Service not found · Services · Cyberdeck");
+  expect(await page.getByRole("alert").textContent()).toContain("no-such-type");
+  expect(mutations.length).toBe(writes);
+});
+
+test("Services peer permission failures leave the serving session and link intact", async () => {
+  await page.route("**/api/control/overview", route => route.fulfill({status:404,json:{error:"No local Deck"}}));
+  await page.route("**/proxy/control/overview", route => route.fulfill({status:401,json:{error:"Peer rejected the read"}}));
+  await go(typedService.slice(2)); await title("Services unavailable · Cyberdeck");
+  await page.getByRole("alert").filter({hasText:"denied access"}).waitFor();
+  expect(await hash()).toBe(typedService);
+  await page.route("**/api/status", route => route.fulfill({status:401,json:{error:"Locked"}}));
+  await page.getByRole("button",{name:"Retry reading"}).click();
+  await title("Locked · Cyberdeck"); expect(await hash()).toBe(typedService);
+});
+
+test("Services renders specific rows and recovery controls at phone and desktop widths", async () => {
+  await serveInventory(page);
+  const shots = process.env.CYBERDECK_NAV_SHOTS;
+  for (const width of [390,1280]) for (const colorScheme of ["light","dark"] as const) {
+    await page.setViewportSize({width,height:800}); await page.emulateMedia({colorScheme});
+    for (const [routeName, route] of [["selected",typedService.slice(2)],["matches","services?svc=db+%231"],["missing","services?host=West&svc=unknown"]]) {
+      await go(route);
+      const el = routeName === "missing" ? page.getByRole("alert") : page.locator('a[href*="type=http"]').last();
+      await el.waitFor();
+      expect(await el.evaluate(el => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      if (shots) await page.screenshot({path:join(shots,`services-${routeName}-${width}-${colorScheme}.png`), animations:"disabled"});
+    }
+  }
+});
+
+test("Sessions restores local aliases and keeps an open terminal attached under the New form", async () => {
+  const writes = mutations.length;
+  await go("term?session=one&session=two&node=self&panel=tool&new=no&cwd=ignored&unknown=1");
+  await title("Shell one · Test · Sessions · Cyberdeck");
+  expect(await hash()).toBe("#/term?session=one");
+  const host = page.getByTestId("terminal-host");
+  await host.waitFor();
+  await host.evaluate(el => el.setAttribute("data-attachment", "original"));
+  const length = await page.evaluate(() => history.length);
+  await page.getByTestId("term-new").click(); await title("New session on Test · Cyberdeck");
+  expect(await host.isHidden()).toBe(true);
+  expect(await host.getAttribute("data-attachment")).toBe("original");
+  await page.getByTestId("term-new-node").selectOption("peer-a");
+  await title("New session on Peer A · Cyberdeck");
+  await page.goBack(); await title("New session on Test · Cyberdeck");
+  await page.goBack(); await host.waitFor();
+  expect(await host.getAttribute("data-attachment")).toBe("original");
+  expect(await page.evaluate(() => history.length)).toBe(length + 2);
+  await page.goForward(); await page.reload(); await page.getByTestId("term-new-form").waitFor();
+  expect(await host.count()).toBe(0);
+  const tab = await browser.newPage();
+  try {
+    await tab.goto(page.url()); await tab.getByTestId("term-new-form").waitFor();
+    expect(await tab.getByTestId("terminal-host").count()).toBe(0);
+  } finally { await tab.close(); }
+  expect(mutations.length).toBe(writes);
+});
+
+test("Sessions identifies an unknown or offline New form destination before enabling Open", async () => {
+  await page.route("**/api/fleet/nodes", route => route.fulfill({json:{self:{nodeId:"local", name:"Test"},nodes:[{id:"sleeping",name:"Sleeping",online:false}]}}));
+  await go("term?new=1&target=sleeping");
+  await title("Machine offline · New session on Sleeping · Cyberdeck");
+  expect(await page.getByTestId("term-new-open").isDisabled()).toBe(true);
+  await page.evaluate(() => { location.hash="#/term?new=1&target=unknown"; });
+  await title("Machine not found · New session on unknown · Cyberdeck");
+  expect(await page.getByTestId("term-new-open").isDisabled()).toBe(true);
+  await page.reload(); await title("Machine not found · New session on unknown · Cyberdeck");
+  expect(await hash()).toBe("#/term?new=1&target=unknown");
+});
+
+test("Services ignores a slower inventory failure after a newer poll resolves the same link", async () => {
+  let waiting = 0, reply!: () => void;
+  const held = new Promise<void>(resolve => { reply = resolve; });
+  let slow = true;
+  await page.clock.install();
+  await page.route("**/api/control/overview", async route => {
+    if (!slow) return route.fulfill({json:serviceInventory});
+    waiting++;
+    await held;
+    await route.fulfill({status:401,json:{error:"Earlier read"}}).catch(() => {});
+  });
+  try {
+    await go(typedService.slice(2));
+    for(let n=0; waiting < 2 && n<100; n++) await Bun.sleep(20);
+    expect(waiting).toBeGreaterThanOrEqual(2);
+    slow = false;
+    await page.clock.fastForward(61_000);
+    await page.locator('a[aria-current="location"]').waitFor();
+    reply(); await settle();
+    await title("Test / db #1 / http · Services · Cyberdeck");
+    expect(await page.getByRole("alert").count()).toBe(0);
+  } finally { reply(); }
+});

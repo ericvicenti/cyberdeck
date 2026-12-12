@@ -17,8 +17,29 @@ export const VIEW_NAMES: Record<string, string> = {
 const primaryFilters = new Map<string, string[]>([
   ["controls", []], ["fleet", ["networkFrom", "networkTo"]],
   ["agents", ["run", "task", "log", "follow", "handoff", "project", "q", "host", "tool", "page"]],
-  ["projects", ["p", "q", "page"]], ["services", ["host", "svc"]], ["data", ["node", "root", "q", "page"]],
+  ["projects", ["p", "q", "page"]], ["services", ["host", "svc", "type"]], ["data", ["node", "root", "q", "page"]],
 ]);
+
+export const transcriptKeys = ["panel", "run-page", "step", "plan-run", "plan-ref", "event", "tool", "full", "attachment", "workflow-error", "thinking", "detail", "handoff", "trigger-context", "inline-calls", "inline-detail", "inline-tool", "inline-error"];
+
+function canonicalizeSessionParams(params: URLSearchParams) {
+  const session = params.get("session");
+  const cwd = params.get("cwd");
+  const adding = params.get("new") === "1" || !!cwd && !session;
+  for (const key of new Set(params.keys())) {
+    if (session?.startsWith("seed-") && transcriptKeys.includes(key)) continue;
+    const value = params.get(key);
+    if (value && ["session", "node", "filter", "new", "cwd", "target"].includes(key)) params.set(key, value);
+    else params.delete(key);
+  }
+  if (params.get("filter") === "*") params.delete("filter");
+  if (params.get("node") === "self" && (session || adding)) params.delete("node");
+  // An unselected node=self link still means the local machine's newest session.
+  if (!adding || cwd && !session) params.delete("new");
+  if (!adding) params.delete("cwd");
+  const target = params.get("target");
+  if (!adding || (target === "self" ? "" : target) === (params.get("node") || "")) params.delete("target");
+}
 
 /** Each expanded queue card has a stable id. A copied link may open several cards. */
 export function decisionParams(items: string[], adding: boolean) {
@@ -39,6 +60,15 @@ export function readRoute(hash = location.hash): Route {
     if (!params.has("svc")) params.set("svc", params.get("service")!);
     params.delete("service");
   }
+  if (view === "services" && !params.get("svc")) params.delete("type");
+  if (view === "applications" && !params.get("app")) {
+    for (const key of new Set(params.keys())) {
+      const value = params.get(key);
+      if (key === "node" && value && value !== "self" || key === "panel" && value === "connect") params.set(key, value!);
+      else params.delete(key);
+    }
+  }
+  if (view === "applications" && params.get("app") && params.get("panel") === "connect") params.delete("panel");
   if (view === "applications" && params.get("app") === "steam") {
     params.set("app", "vimm"); params.set("tab", "steam");
   }
@@ -68,6 +98,7 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "term") canonicalizeSessionParams(params);
   if (view === "disks") return { view, params: diskParams(readDiskSelection(params)) };
   if (view === "decisions") return { view, params: decisionParams(params.getAll("item"), params.get("panel") === "add") };
   if (view === "cloud") {
@@ -172,6 +203,10 @@ export function routeHash(view: string, params: URLSearchParams | Record<string,
   return `#/${view}${q.size ? `?${q}` : ""}`;
 }
 
+export function serviceHash(row: { host: string; service: string; type: string }) {
+  return routeHash("services", { host: row.host, svc: row.service, type: row.type });
+}
+
 export function parseHash(): Route {
   const route = readRoute();
   const canonical = routeHash(route.view, route.params);
@@ -231,7 +266,7 @@ export function routeTitle(route = readRoute()): string {
   const detail = route.view === "storage" ? p.get("mount")
     : route.view === "files" || route.view === "edit" ? p.get("path")
     : route.view === "projects" ? p.get("p")
-    : route.view === "services" ? [p.get("host"), p.get("svc")].filter(Boolean).join(" / ")
+    : route.view === "services" ? [p.get("host"), p.get("svc"), p.get("type")].filter(Boolean).join(" / ")
     : route.view === "term" ? p.get("session")
     : route.view === "cmux" ? p.get("surface")
     : route.view === "agents" ? p.get("run") || p.get("task")

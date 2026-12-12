@@ -195,7 +195,7 @@ test("selecting another app clears nested state and Back restores Afterglow", as
   await afterglow().locator("#route").waitFor();
   await page.getByRole("button", { name: "← Applications", exact: true }).or(page.getByRole("link", { name: "← Applications", exact: true })).click();
   await page.getByRole("heading", { name: "Applications", exact: true }).waitFor();
-  await page.getByRole("button", { name: /Open Other/ }).click();
+  await page.getByRole("link", { name: /Open Other/ }).click();
   await page.frameLocator('iframe[title="Other"]').getByRole("heading", { name: "Other application" }).waitFor();
   expect(new URLSearchParams(page.url().split("?")[1]).has("route")).toBe(false);
 
@@ -256,7 +256,7 @@ test("Afterglow survives primary views, other apps and node changes without hidd
   await page.waitForFunction(() => document.title.startsWith("Example Show"));
   expect(await frame.evaluate(() => !!(window as any).sessionProof)).toBe(true);
   await page.getByRole("button", {name:"← Applications", exact:true}).or(page.getByRole("link", {name:"← Applications", exact:true})).click();
-  await page.getByRole("button", {name:/Open Other/}).click();
+  await page.getByRole("link", {name:/Open Other/}).click();
   await page.frameLocator('iframe[title="Other"]').getByRole("heading").waitFor();
   expect(await page.title()).toBe("Other · Cyberdeck");
   expect(await frame.evaluate(() => !!(window as any).sessionProof)).toBe(true);

@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { navigate } from "../lib/api";
+import { routeHash } from "../lib/navigation";
 import { CaseworkConsole, type CaseworkApp } from "./CaseworkConsole";
 
 /** Each visited console owns its socket, call and received media until lock/close. */
@@ -13,7 +13,7 @@ export function CaseworkConsoles({ app, params, visible, onLocked }: {
     return <section key={item.app.id} className={active ? "flex h-full flex-col" : "hidden"}
       inert={!active} aria-hidden={!active} aria-label={item.app.name}>
       <div className="flex shrink-0 items-center gap-4 border-b border-zinc-800 px-4 py-2 text-sm">
-        <button data-tv-frame-back onClick={() => navigate("applications")} className="text-cyan-300">← Applications</button>
+        <a data-tv-frame-back href={routeHash("applications", item.params.get("node") ? {node:item.params.get("node")!} : {})} className="text-cyan-300">← Applications</a>
         <strong>{item.app.name}</strong><span className="text-zinc-500">Casework example app</span>
       </div>
       <div className="min-h-0 flex-1"><CaseworkConsole app={item.app} params={item.params}

@@ -1,4 +1,4 @@
-import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
+import { routeHash, serviceHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { apiOn, navigate, fmtAgo } from "../lib/api";
 import { type Project, type Session, type ServiceRow, pill, isoAgo, servicesForProject, serviceLogCmd, linkCommand, fleetPath, homePath } from "../lib/control";
@@ -181,10 +181,10 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                     {current.hosts.map((h) => {
                       const st = hostStatus(h);
                       return (
-                        <button key={h} onClick={() => navigate("services", { host: h })} title={`services on ${h}`} className="flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100" data-testid={`host-chip-${h}`}>
+                        <a key={h} href={routeHash("services", { host: h })} title={`services on ${h}`} className="flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100" data-testid={`host-chip-${h}`}>
                           <span className={`led ${st?.online === true ? "led-on" : st?.online === false ? "led-err" : "led-off"}`} />
                           {h}
-                        </button>
+                        </a>
                       );
                     })}
                     <button onClick={() => edit(fleetPath(ov.fleetDir, current.file))} className="ml-auto font-mono text-[10px] text-zinc-600 hover:text-sky-400" title="edit this project's index.md">{current.slug} ✎</button>
@@ -241,7 +241,7 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                   ))}
                 </Panel>
 
-                <Panel title={`Services (${projServices.length})`} right={<button onClick={() => navigate("services")} className="text-[10px] text-zinc-500 hover:text-sky-400">all services →</button>}>
+                <Panel title={`Services (${projServices.length})`} right={<a href={routeHash("services")} className="text-[10px] text-zinc-500 hover:text-sky-400">all services →</a>}>
                   {projServices.length === 0 && (
                     <Empty>
                       {declaredServices.length === 0 ? (
@@ -250,7 +250,7 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
                     </Empty>
                   )}
                   {projServices.map((r) => (
-                    <ServiceLine key={`${r.host}/${r.service}`} row={r} onOpen={() => navigate("services", { host: r.host, svc: r.service })} onLogs={() => { const c = serviceLogCmd(r); if (c) onHost(r.host, c, `${r.service} @ ${r.host}`); }} />
+                    <ServiceLine key={serviceHash(r)} row={r} showHost onLogs={() => { const c = serviceLogCmd(r); if (c) onHost(r.host, c, `${r.service} @ ${r.host}`); }} />
                   ))}
                 </Panel>
 
@@ -307,15 +307,17 @@ export function Projects({ params, onLocked }: { params: URLSearchParams; onLock
 }
 
 /** One probed service: LED, host, name, state. The row opens it on the Services page; the button tails its logs. */
-export function ServiceLine({ row, onOpen, onLogs, onRestart, active, projects }: { row: ServiceRow; onOpen?: () => void; onLogs?: () => void; onRestart?: () => void; active?: boolean; projects?: { slug: string; name: string }[] }) {
+export function ServiceLine({ row, showHost, onLogs, onRestart, active, projects }: { row: ServiceRow; showHost?: boolean; onLogs?: () => void; onRestart?: () => void; active?: boolean; projects?: { slug: string; name: string }[] }) {
   const logs = serviceLogCmd(row);
   return (
-    <Row onClick={onOpen} active={active}>
-      <span className={`led shrink-0 ${row.ok === true ? "led-on" : row.ok === false ? "led-err" : "led-off"}`} />
-      {onOpen && <span className="w-16 shrink-0 text-[11px] text-zinc-400">{row.host}</span>}
-      <span className="w-64 truncate font-mono text-[11px] text-zinc-200">{row.service}</span>
-      <span className="hidden w-24 text-[10px] text-zinc-500 sm:inline">{row.type}</span>
-      <span className={`hud-badge ${row.ok === true ? "neon-green" : row.ok === false ? "neon-red" : "text-zinc-500"}`}>{row.ok === true ? "online" : row.ok === false ? "down" : row.state || "unknown"}</span>
+    <Row active={active}>
+      <a href={serviceHash(row)} aria-current={active ? "location" : undefined} className="flex min-w-0 flex-1 items-center gap-2 self-stretch hover:underline focus-visible:outline-sky-400 max-sm:min-h-11">
+        <span className={`led shrink-0 ${row.ok === true ? "led-on" : row.ok === false ? "led-err" : "led-off"}`} />
+        {showHost && <span className="w-16 shrink-0 text-[11px] text-zinc-400">{row.host}</span>}
+        <span className="w-64 truncate font-mono text-[11px] text-zinc-200">{row.service}</span>
+        <span className="shrink-0 text-[10px] text-zinc-500 sm:w-24">{row.type}</span>
+        <span className={`hud-badge ${row.ok === true ? "neon-green" : row.ok === false ? "neon-red" : "text-zinc-500"}`}>{row.ok === true ? "online" : row.ok === false ? "down" : row.state || "unknown"}</span>
+      </a>
       {projects?.map((p) => (
         <button key={p.slug} onClick={(e) => { e.stopPropagation(); navigate("projects", { p: p.slug }); }} className="hidden rounded bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-300 hover:bg-violet-500/20 md:inline" title="open project" data-testid={`svc-project-${p.slug}`}>{p.name}</button>
       ))}
@@ -330,7 +332,7 @@ export function ServiceLine({ row, onOpen, onLogs, onRestart, active, projects }
 
 /** A host name that opens the Services page scrolled to that host. */
 export const HostLink = ({ host }: { host: string }) => (
-  <button onClick={(e) => { e.stopPropagation(); navigate("services", { host }); }} className="hover:text-sky-400 hover:underline" title={`services on ${host}`}>{host}</button>
+  <a href={routeHash("services", { host })} onClick={(e) => e.stopPropagation()} className="hover:text-sky-400 hover:underline" title={`services on ${host}`}>{host}</a>
 );
 
 const TONES = { zinc: "border-zinc-700 text-zinc-300 hover:bg-zinc-800", sky: "border-sky-500/30 text-sky-300 hover:bg-sky-500/10", orange: "border-orange-500/30 text-orange-300 hover:bg-orange-500/10", amber: "border-amber-500/30 text-amber-300 hover:bg-amber-500/10" };
@@ -339,7 +341,7 @@ export const Action = ({ children, onClick, title, tone = "zinc", disabled, ...d
   <button onClick={onClick ? (e) => { e.stopPropagation(); onClick(); } : undefined} title={title} disabled={disabled} {...data} className={`shrink-0 rounded border px-2 py-0.5 text-[10px] disabled:opacity-40 ${TONES[tone]}`}>{children}</button>
 );
 
-export function Panel({ title, children, right }: { title: string; children: React.ReactNode; right?: React.ReactNode }) {
+export function Panel({ title, children, right }: { title: React.ReactNode; children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="hud-card p-4">
       <div className="flex items-center justify-between"><h3 className="hud-label neon">{title}</h3>{right}</div>

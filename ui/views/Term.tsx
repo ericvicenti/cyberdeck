@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import type { SeedAgentsRoute } from "@seed-hypermedia/agents-ui";
-import { updateParams, useRouteTitle, routeHash, writeRoute } from "../lib/navigation";
+import { updateParams, useRouteTitle, routeHash, transcriptKeys, writeRoute } from "../lib/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -47,7 +47,13 @@ function TermPane({ session, onStatus, onRemove }: { session: LiveSession; onSta
     const set = (s: Status) => { setStatus(s); onStatus(s); };
     set("connecting");
     let exited = false;
-    ws.onopen = () => { set("live"); ws.send(JSON.stringify({ t: "resize", cols: term.cols, rows: term.rows })); term.focus(); };
+    ws.onopen = () => {
+      set("live");
+      if (host.current?.offsetParent) {
+        ws.send(JSON.stringify({ t: "resize", cols: term.cols, rows: term.rows }));
+        term.focus();
+      }
+    };
     ws.onmessage = (msg) => {
       try {
         const m = JSON.parse(msg.data);
@@ -64,7 +70,14 @@ function TermPane({ session, onStatus, onRemove }: { session: LiveSession; onSta
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "resize", cols: term.cols, rows: term.rows }));
     });
     ro.observe(host.current);
-    return () => { ro.disconnect(); inputSub.dispose(); ws.close(); term.dispose(); termRef.current = null; wsRef.current = null; };
+    return () => {
+      ro.disconnect();
+      inputSub.dispose();
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      ws.close();
+      term.dispose();
+      termRef.current = wsRef.current = null;
+    };
   }, [session.id, session.node, generation]);
 
   const sendKey = (seq: string) => { const ws = wsRef.current; if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "input", data: seq })); termRef.current?.focus(); };
@@ -97,7 +110,6 @@ function TermPane({ session, onStatus, onRemove }: { session: LiveSession; onSta
   );
 }
 /** A Seed session in Seed's UI: tool calls, runs, plan, sub-sessions, model and stop/retry. */
-const transcriptKeys = ["panel", "run-page", "step", "plan-run", "plan-ref", "event", "tool", "full", "attachment", "workflow-error", "thinking", "detail", "handoff", "trigger-context", "inline-calls", "inline-detail", "inline-tool", "inline-error"];
 function transcriptParams(params: URLSearchParams, next: Extract<SeedAgentsRoute, { key: "agent-session" }>) {
   const result = new URLSearchParams(params);
   for (const key of transcriptKeys) result.delete(key);
@@ -233,7 +245,7 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
   const filter = params.get("filter") || "";
   const filterNode = filter === "self" ? "" : filter || "*";
   const active = params.get("session") ?? "";
-  const activeNode = routeNode(params);
+  const activeNode = routeNode(params) === "self" ? "" : routeNode(params);
   const { overview } = useOverview();
   const targets = useMemo(() => targetsOf(nodes), [nodes]);
   const nameOf = (id: string) => targets.find((t) => t.id === id)?.name ?? (id || "local");
@@ -261,7 +273,11 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
   // when absent). Never a fallback to another machine: an unknown node id fails at the daemon, not silently elsewhere.
   const target = params.get("target");
   const formNode = target === "self" ? "" : target || activeNode;
-  const formTarget = targets.find((t) => t.id === formNode) ?? { id: formNode, name: nameOf(formNode), online: !nodes, self: formNode === "" };
+  const formTarget = targets.find((t) => t.id === formNode) ?? { id: formNode, name: nameOf(formNode), online: false, self: formNode === "" };
+
+  const formProblem = !formNode || formTarget.online ? "" : !nodes
+    ? fleetError ? "Machine list unavailable" : "Reading machine list"
+    : targets.some(t => t.id === formNode) ? "Machine offline" : "Machine not found";
 
   // Drafts describe a pending operation, not navigable content. Keep them in
   // the authenticated shell, scoped to machine and the link's cwd prefill.
@@ -276,20 +292,13 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
   const setNewCwd = (cwd: string) => setDraft({ cwd });
   const setNewCmd = (cmd: string) => setDraft({ cmd });
 
-  // Defaults have one spelling; preserve unknown machine IDs so errors stay shareable.
-  useEffect(() => {
-    const canonical: Record<string, string | null> = {};
-    if (filter === "*" || params.has("filter") && !filter) canonical.filter = null;
-    if (target !== null && (!adding || !target || (target === "self" ? "" : target) === activeNode)) canonical.target = null;
-    if (Object.keys(canonical).length) updateParams(canonical, "replace");
-  }, [filter, target, adding, activeNode]);
   const openForm = () => updateParams({ new: "1", cwd: null, target: null });
   const closeForm = () => updateParams({ new: null, cwd: null, target: null });
   const selectSession = (session: LiveSession, mode: "push" | "replace" = "push") => navigate("term", {
     session: session.id, node: session.node || undefined, filter: filter || undefined,
   }, mode);
   const create = async (cwd: string, cmd?: string, node: string = formNode) => {
-    if (drafts.pending.has(draftKey)) return;
+    if (!formTarget.online || drafts.pending.has(draftKey)) return;
     const nodeName = nameOf(node), requestedHash = routeHash("term", params);
     const submittedDraft = drafts.values.get(draftKey), generation = drafts.generation;
     drafts.pending.add(draftKey); renderDraft(n => n + 1);
@@ -332,10 +341,16 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
   };
   const cwdOptions = useMemo(() => Array.from(new Set([...recentCwds(), ...projectDirs(overview)])), [overview, adding]);
   const currentKey = current ? `${current.node}:${current.id}` : "";
+  // Only retain an attachment the user has already opened. A direct link to
+  // the New form must not open or resize a terminal behind it.
+  const [attached, setAttached] = useState("");
+  useEffect(() => {
+    if (!adding || currentKey !== attached) setAttached(!adding && current?.tool !== "seed" ? currentKey : "");
+  }, [adding, currentKey, current?.tool, attached]);
   const currentStateTitle = current?.state === "lost" ? "Lost · "
     : current?.state === "exited" || statuses[currentKey] === "exited" ? "Exited · "
     : statuses[currentKey] === "closed" ? "Disconnected · " : "";
-  useRouteTitle(adding ? `New session on ${formTarget.name}` : unknownNode ? `Machine not found · Sessions`
+  useRouteTitle(adding ? [formProblem, `New session on ${formTarget.name}`].filter(Boolean).join(" · ") : unknownNode ? `Machine not found · Sessions`
     : seedSelected ? undefined : current ? `${currentStateTitle}${current.title} · ${current.nodeName} · Sessions`
     : defaultUnavailable ? "Sessions unavailable"
     : selectionError ? `${selectionError} · ${nameOf(selectionNode)}`
@@ -378,6 +393,7 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
             <div className="hud-label neon">New session on</div>
             <NodePicker value={formNode} onChange={node => updateParams({ target: node === activeNode ? null : node || "self" })} targets={targets} testId="term-new-node" title="which machine runs this session" />
           </div>
+          {formProblem && <p role="status" className="mt-2 text-xs text-amber-300">{formProblem} · {formTarget.name}</p>}
           <form className="mt-3 flex flex-col gap-2 sm:flex-row" onSubmit={(e) => { e.preventDefault(); create(newCwd.trim(), newCmd.trim()); }}>
             <input list="cwd-options" value={newCwd} onChange={(e) => setNewCwd(e.target.value)} placeholder={`working directory on ${formTarget.name} (default: home)`} className="flex-1 rounded-sm border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-sky-500/60" />
             <datalist id="cwd-options">{cwdOptions.map((c) => <option key={c} value={c} />)}</datalist>
@@ -396,8 +412,10 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
       )}
       {/* Seed's view needs only the id, so it opens before the session list catches up. */}
       {seedSelected && <NativeSeedSession key={`${activeNode}:${active}`} id={active} node={activeNode} params={params} />}
-      {!adding && current && current.tool !== "seed" && (
-        <TermPane key={currentKey} session={current} onStatus={(s) => setStatuses((m) => (m[currentKey] === s ? m : { ...m, [currentKey]: s }))} onRemove={() => close(current)} />
+      {current && current.tool !== "seed" && (!adding || attached === currentKey) && (
+        <div className={adding ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={adding}>
+          <TermPane key={currentKey} session={current} onStatus={(s) => setStatuses((m) => (m[currentKey] === s ? m : { ...m, [currentKey]: s }))} onRemove={() => close(current)} />
+        </div>
       )}
       {!adding && !current && !seedSelected && (selectionError || defaultUnavailable) && <div role="alert" className="p-6 text-xs text-amber-300" data-testid="term-unavailable">{unknownNode ? `No paired machine ${selectionNode}.` : defaultUnavailable ? "Cannot read sessions. Retry when a machine is available." : `Cannot read sessions on ${nameOf(selectionNode)}. ${selectedState?.error ?? fleetError?.message ?? ""}`}<button className="hud-badge ml-3 px-2 py-1" onClick={refresh}>Retry</button></div>}
       {!adding && !current && !seedSelected && !selectionError && selectedReady && active && <div className="p-6 text-xs text-zinc-500" data-testid="term-missing">No session {active} on {nameOf(activeNode)}. Pick one above.</div>}

@@ -4,7 +4,7 @@
 // (what the agent sees through its MCP tools, at a look). When the daemon says voice is
 // not configured, the card explains why and offers the one-time setup.
 import { useEffect, useRef, useState } from "react";
-import { routeHash, updateParams, useRouteTitle } from "../lib/navigation";
+import { routeHash, serviceHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { api, navigate, ApiError } from "../lib/api";
 import { useVoice, micAllowedHere, type TranscriptLine } from "../lib/voice";
 import { talkFace, isTalkKey, TALK_MODES } from "../lib/talk";
@@ -417,11 +417,11 @@ function GlancePanel({ tab, onLocked }: { tab: GlanceTab; onLocked: () => void }
           <>
             <p className="mb-1 text-[11px] text-zinc-500">{g.hosts.up} up · {g.hosts.down} down · {g.hosts.unknown} unknown{g.handoffOpen != null ? ` · ${g.handoffOpen} handoff open` : ""}</p>
             {g.hosts.rows.map((h) => (
-              <button key={h.name} onClick={go("services", { host: h.name })} className={row}>
+              <a key={h.name} href={routeHash("services", { host: h.name })} className={row}>
                 <span className={`led ${h.online === true ? "led-on" : h.online === false ? "led-err" : "led-off"}`} />
                 <span className="w-24 shrink-0 truncate text-zinc-200">{h.name}</span>
                 <span className="truncate text-zinc-500">{h.cyberdeck ? `${h.cyberdeck.repos} repos · ${h.cyberdeck.atRisk} at risk` : `${h.kind} · ${h.os}`}</span>
-              </button>
+              </a>
             ))}
           </>
         )}
@@ -429,11 +429,11 @@ function GlancePanel({ tab, onLocked }: { tab: GlanceTab; onLocked: () => void }
           <>
             <p className="mb-1 text-[11px] text-zinc-500">{g.services.up}/{g.services.total} up{g.services.unknown.length ? ` · ${g.services.unknown.length} unknown` : ""} · probed {isoAgo(g.services.probedAt)}</p>
             {[...g.services.down, ...g.services.unknown].map((r) => (
-              <button key={`${r.host}/${r.service}`} onClick={go("services", { host: r.host, svc: r.service })} className={row}>
+              <a key={serviceHash(r)} href={serviceHash(r)} className={row}>
                 <span className={`led ${r.ok === false ? "led-err" : "led-off"}`} />
                 <span className="truncate text-zinc-200">{r.host} · {r.service}</span>
                 <span className="ml-auto shrink-0 font-mono text-[11px] text-zinc-500">{r.state}</span>
-              </button>
+              </a>
             ))}
             {!g.services.down.length && !g.services.unknown.length && <p className="text-[12px] neon-green">all services up</p>}
           </>

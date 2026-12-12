@@ -255,7 +255,7 @@ test("opening the app card after a deep link restores its registered entry in th
   const documentId = await frame().evaluate(() => (window as any).identity);
   await page.getByRole("button", {name: "← Applications"}).click();
   const length = await page.evaluate(() => history.length);
-  await page.getByRole("button", {name: /Open Fixture/}).click();
+  await page.getByRole("link", {name: /Open Fixture/}).click();
   await settled(entry);
   expect(await page.evaluate(() => history.length)).toBe(length + 1);
   await page.goBack();
@@ -267,4 +267,89 @@ test("opening the app card after a deep link restores its registered entry in th
   await settled(entry);
   expect(await frame().evaluate(() => (window as any).identity)).toBe(documentId);
   await page.reload(); await settled(entry);
+});
+
+test("catalog retry restores a nested app without unloading another visited frame or adding a history entry", async () => {
+  await page.goto(url("/detail")); await settled("/detail","Detail");
+  const id = await frame().evaluate(() => (window as any).identity);
+  await page.getByTestId("nav-data").click();
+  let mode = "offline";
+  await page.route("**/api/applications", req => mode === "offline"
+    ? req.fulfill({status:503,json:{error:"Catalog offline"}})
+    : req.fulfill({json:{applications:[
+      {id:"fixture",name:"Fixture",url:child.url+"library",description:"Fixture"},
+      {id:"installed",name:"Installed",url:child.url+"library",description:"Installed"},
+    ]}}));
+  await page.evaluate(() => {location.hash = "#/applications?app=installed&route=%2Fdetail";});
+  await page.getByRole("heading",{name:"Applications unavailable"}).waitFor();
+  const address = page.url(), length = await page.evaluate(() => history.length);
+  mode = "online"; await page.getByRole("button",{name:"Retry reading applications"}).click();
+  await page.waitForFunction(() => document.title === "Detail · Installed · Cyberdeck");
+  expect(page.url()).toBe(address); expect(await page.evaluate(() => history.length)).toBe(length);
+  expect(await view().locator("#route").evaluate(() => (window as any).identity)).toBe(id);
+  await page.goBack(); await page.goBack(); await settled("/detail","Detail");
+  expect(await frame().evaluate(() => (window as any).identity)).toBe(id);
+});
+
+test("a denied catalog read disposes private frames and recovers at the same nested link", async () => {
+  await page.goto(url("/detail")); await settled("/detail","Detail");
+  const address = page.url();
+  await page.getByTestId("nav-data").click();
+  await page.route("**/api/applications", req => req.fulfill({status:403,json:{error:"Catalog access denied"}}));
+  await page.goBack(); await page.getByRole("heading",{name:"Applications unavailable"}).waitFor();
+  expect(await page.locator("iframe").count()).toBe(0);
+  expect(page.url()).toBe(address);
+  await page.unroute("**/api/applications");
+  await page.getByRole("button",{name:"Retry reading applications"}).click(); await settled("/detail","Detail");
+  expect(page.url()).toBe(address);
+});
+
+test("Casework connection instructions restore through history without redisplaying private pairing data", async () => {
+  let reads = 0;
+  await page.context().route("**/api/casework/pairing?*", req => {
+    reads++; return req.fulfill({json:{qr:'<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="20"/></svg>'}});
+  });
+  await page.goto(parent.url+"#/applications");
+  const connect = page.getByRole("link",{name:"Connect Casework remote"});
+  const length = await page.evaluate(() => history.length);
+  await connect.click();
+  await page.getByRole("dialog",{name:"Connect Casework"}).waitFor();
+  expect(await page.title()).toBe("Connect Casework · Applications · Cyberdeck");
+  expect(page.url()).toBe(parent.url+"#/applications?panel=connect");
+  expect(await page.evaluate(() => history.length)).toBe(length+1);
+  expect(reads).toBe(0);
+  await page.getByRole("button",{name:"Show pairing QR"}).click();
+  await page.getByRole("img",{name:"Casework pairing QR"}).waitFor(); expect(reads).toBe(1);
+  const address = page.url();
+  await page.goBack(); await connect.waitFor(); expect(await page.getByRole("dialog").count()).toBe(0);
+  await page.goForward(); await page.getByRole("button",{name:"Show pairing QR"}).waitFor();
+  await page.reload(); await page.getByRole("button",{name:"Show pairing QR"}).waitFor();
+  const tab = await browser.newPage();
+  try {
+    await tab.route("**/api/casework/pairing?*", req => {reads++;return req.abort();});
+    await tab.goto(address); await tab.getByRole("dialog",{name:"Connect Casework"}).waitFor();
+    expect(await tab.title()).toBe(await page.title());
+    await tab.getByRole("link",{name:"Done"}).click(); await tab.getByRole("link",{name:"Connect Casework remote"}).waitFor();
+    expect(new URL(tab.url()).hash).toBe("#/applications");
+  } finally {await tab.close();}
+  expect(reads).toBe(1);
+});
+
+test("late pairing QR reads cannot reopen a dismissed dialog or change another view's title", async () => {
+  let release!:()=>void, started=false;
+  const held=new Promise<void>(resolve=>{release=resolve;});
+  await page.route("**/api/casework/pairing?*",async req=>{
+    started=true; await held; await req.fulfill({status:401,json:{error:"An old response"}}).catch(()=>{});
+  });
+  try {
+    await page.goto(parent.url+"#/applications?panel=connect&junk=removed");
+    await page.getByRole("button",{name:"Show pairing QR"}).click();
+    for(let i=0;!started && i<100;i++) await Bun.sleep(10);
+    expect(started).toBe(true);
+    await page.getByTestId("nav-data").click();
+    release(); await page.waitForFunction(()=>document.title==="Data · Cyberdeck");
+    await page.goBack(); await page.getByRole("button",{name:"Show pairing QR"}).waitFor();
+    expect(new URL(page.url()).hash).toBe("#/applications?panel=connect");
+    expect(await page.getByRole("img",{name:"Casework pairing QR"}).count()).toBe(0);
+  } finally {release();}
 });

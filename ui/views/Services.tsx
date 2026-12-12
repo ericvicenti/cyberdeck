@@ -1,7 +1,7 @@
-import { useRouteTitle } from "../lib/navigation";
+import { routeHash, serviceHash, updateParams, useRouteTitle } from "../lib/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { postOn, wsUrl, navigate, fmtAgo } from "../lib/api";
-import { type ServiceProbe, isoAgo, projectsForService, projectsOnHost, serviceLogCmd, serviceRestartCmd, pill } from "../lib/control";
+import { isoAgo, projectsForService, projectsOnHost, serviceLogCmd, serviceRestartCmd, pill } from "../lib/control";
 import { useHostTargets, openOnHost, resolveHost } from "../lib/hosts";
 import { useOverview } from "../lib/fleet";
 import { Panel, Empty, ServiceLine, Action } from "./Projects";
@@ -12,14 +12,14 @@ import { confirmAction } from "../lib/tv/confirm";
  *  shell or a log tail for a host runs ON that host: natively here, on its paired node, or over ssh. */
 export function Services({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
   const { overview: ov, source, error: err, refresh } = useOverview(onLocked, 60_000);
-  const [probe, setProbe] = useState<ServiceProbe | null>(null);
+  const probe = ov?.services;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const { me, hosts, nodes } = useHostTargets(ov, source);
   const focusHost = params.get("host") ?? "";
   const focusSvc = params.get("svc") ?? "";
 
-  useEffect(() => { if (ov) setProbe(ov.services); }, [ov]);
+  const focusType = params.get("type") ?? "";
   // this node pushes probe results over its event bus; a peer's Deck is covered by the poll
   useEffect(() => {
     if (!source || source.node !== "") return;
@@ -36,18 +36,39 @@ export function Services({ params, onLocked }: { params: URLSearchParams; onLock
   const probeNow = async () => {
     if (!source) return;
     setBusy(true);
-    try { setProbe(await postOn<ServiceProbe>(source.node, "/api/control/services/probe", {})); setMsg(null); } catch (e) { setMsg(`probe failed: ${e instanceof Error ? e.message : e}`); } finally { setBusy(false); }
+    try { await postOn(source.node, "/api/control/services/probe", {}); refresh(); setMsg(null); } catch (e) { setMsg(`probe failed: ${e instanceof Error ? e.message : e}`); } finally { setBusy(false); }
   };
 
+  const host = hosts.find(h => h.name.toLowerCase() === focusHost.toLowerCase());
   const byHost = useMemo(() => {
-    const m = new Map<string, ServiceProbe["rows"]>();
-    for (const r of probe?.rows ?? []) m.set(r.host, [...(m.get(r.host) ?? []), r]);
-    return m;
-  }, [probe]);
+    const groups = new Map<string, NonNullable<typeof probe>["rows"]>();
+    for (const row of probe?.rows ?? []) {
+      if (focusSvc && (row.service !== focusSvc || focusType && row.type !== focusType)) continue;
+      const key = row.host.toLowerCase();
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(row);
+    }
+    return groups;
+  }, [probe, focusSvc, focusType]);
+  const onHostRows = host && byHost.get(host.name.toLowerCase());
+  const soleType = !focusType && focusSvc && onHostRows?.length === 1 ? onHostRows[0].type : "";
+  const hash = routeHash("services", params);
+  useEffect(() => {
+    if (!err && host && location.hash === hash && (host.name !== focusHost || soleType)) {
+      updateParams({ host: host.name, type: focusType || soleType || null }, "replace");
+    }
+  }, [err, host?.name, focusHost, focusType, soleType, hash]);
+
   const projects = ov?.projects ?? [];
-  const missingHost = !!ov && !!focusHost && !hosts.some(h => h.name.toLowerCase() === focusHost.toLowerCase());
-  const missingService = !!probe && !!focusSvc && !missingHost && !probe.rows.some(r => r.service === focusSvc && (!focusHost || r.host.toLowerCase() === focusHost.toLowerCase()));
-  useRouteTitle(err && !ov ? "Services unavailable" : missingHost ? "Host not found · Services" : missingService ? "Service not found · Services" : undefined);
+  const missingHost = !!ov?.status && !!focusHost && !host;
+  const visibleHosts = hosts.filter(h => (!focusHost || h === host) &&
+    (!focusSvc || byHost.has(h.name.toLowerCase())));
+  const unmatched = !!ov && !!focusSvc && !missingHost && !visibleHosts.length;
+  const unavailable = !!ov && (!ov.status ||
+    unmatched && (!!err || !probe?.probedAt || (host ? host.online === false : hosts.some(h => h.online === false))));
+  const missingService = unmatched && !unavailable;
+  useRouteTitle((err && !ov) || unavailable ? "Services unavailable" : missingHost ? "Host not found · Services" :
+    missingService ? "Service not found · Services" : undefined);
   const down = (probe?.rows ?? []).filter((r) => r.ok === false).length;
   const onHost = (host: string, cmd: string | undefined, title: string) => {
     const e = openOnHost({ host, me, hosts, nodes, cmd, title });
@@ -63,23 +84,29 @@ export function Services({ params, onLocked }: { params: URLSearchParams; onLock
             <p className="text-xs text-zinc-500">
               {probe?.probedAt ? `probed ${isoAgo(probe.probedAt)} · ${probe.rows.length} services · ${down ? `${down} down` : "all up"}` : err ?? "no probe yet"}
               {source?.node ? <span data-testid="overview-source"> · Deck read from {source.nodeName}</span> : null}
-              {focusHost && <> · showing <span className="text-zinc-300">{focusHost}</span> <button onClick={() => navigate("services")} className="text-sky-400 hover:underline">(all hosts)</button></>}
+              {focusHost && <> · <a href={routeHash("services", {host: focusHost})} className="text-zinc-300 hover:underline">{focusHost}</a></>}
+              {focusSvc && <> · <span className="text-zinc-300">{[focusSvc, focusType].filter(Boolean).join(" / ")}</span></>}
+              {(focusHost || focusSvc) && <> · <a href={routeHash("services")} className="text-sky-400 hover:underline">All hosts</a></>}
             </p>
           </div>
           {msg && <span className="text-[11px] text-amber-400/90" data-testid="services-msg">{msg}</span>}
           <button onClick={probeNow} disabled={busy || !ov} data-testid="probe-now" className="hud-badge neon px-3 py-1.5 hover:bg-sky-500/10 disabled:opacity-40" title={source?.node ? `probe from ${source.nodeName}` : "probe from this machine"}>{busy ? "Probing…" : "Probe now"}</button>
         </header>
-        {err && !ov && <div className="mt-6 hud-card p-6 text-sm text-zinc-400">{err}</div>}
-        {missingService && <p role="alert" className="mt-4">Service not found: {focusSvc}{focusHost ? ` on ${focusHost}` : ""}.</p>}
+        {(err || unavailable) && <p role="alert" className="mt-4 text-sm text-amber-400">
+          {err || (!ov?.status ? "Host inventory unavailable." : !probe?.probedAt ? "No service probe is available yet." :
+            "The last probe could not confirm this service on an unreachable host.")}{" "}
+          <button onClick={refresh} className="underline">Retry reading</button>
+        </p>}
+        {missingService && <p role="alert" className="mt-4">Service not found: {focusSvc}{focusType ? ` (${focusType})` : ""}{focusHost ? ` on ${focusHost}` : ""}.</p>}
         <div className="mt-5 space-y-3">
-          {hosts.filter((h) => !focusHost || h.name.toLowerCase() === focusHost.toLowerCase()).map((h) => {
-            const rows = byHost.get(h.name) ?? [];
+          {visibleHosts.map((h) => {
+            const rows = byHost.get(h.name.toLowerCase()) ?? [];
             const owners = projectsOnHost(h.name, projects);
             const where = resolveHost({ host: h.name, me, hosts, nodes });
             return (
               <div key={h.name} id={`host-${h.name.toLowerCase()}`} data-testid={`host-panel-${h.name}`}>
                 <Panel
-                  title={h.name}
+                  title={<a href={routeHash("services", { host: h.name })} className="hover:underline">{h.name}</a>}
                   right={
                     <span className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-zinc-500">
                       <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px]">{h.kind}</span>
@@ -109,9 +136,9 @@ export function Services({ params, onLocked }: { params: URLSearchParams; onLock
                   {rows.length === 0 && <Empty>{h.online === false ? "unreachable" : "no services declared or not probed yet"}</Empty>}
                   {rows.map((r) => (
                     <ServiceLine
-                      key={`${r.type}/${r.service}`}
+                      key={serviceHash(r)}
                       row={r}
-                      active={focusSvc === r.service && focusHost.toLowerCase() === r.host.toLowerCase()}
+                      active={!!focusSvc && !!focusType && h === host}
                       projects={projectsForService(r, projects)}
                       onLogs={() => { const c = serviceLogCmd(r); if (c) onHost(r.host, c, `${r.service} @ ${r.host}`); }}
                       onRestart={serviceRestartCmd(r) ? async () => { if (await confirmAction(`Restart ${r.service} on ${r.host}?`)) onHost(r.host, serviceRestartCmd(r)!, `restart ${r.service}`); } : undefined}
@@ -121,8 +148,8 @@ export function Services({ params, onLocked }: { params: URLSearchParams; onLock
               </div>
             );
           })}
-          {ov && hosts.length === 0 && <Empty>No hosts in fleet.json.</Empty>}
-          {ov && focusHost && !hosts.some((h) => h.name.toLowerCase() === focusHost.toLowerCase()) && <Empty>No host named {focusHost} in fleet.json. <button onClick={() => navigate("services")} className="text-sky-400 hover:underline">Show all.</button></Empty>}
+          {ov?.status && !focusHost && !focusSvc && hosts.length === 0 && <Empty>No hosts in fleet.json.</Empty>}
+          {missingHost && <Empty>No host named {focusHost} in fleet.json. <a href={routeHash("services")} className="text-sky-400 hover:underline">Show all.</a></Empty>}
         </div>
       </div>
     </div>

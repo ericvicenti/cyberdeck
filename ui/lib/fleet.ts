@@ -145,34 +145,52 @@ export function useOverview(onLocked?: () => void, intervalMs = 30_000): { overv
   const lockedRef = useRef(onLocked);
   lockedRef.current = onLocked;
   useEffect(() => {
-    let alive = true;
+    let generation = 0;
     const load = async () => {
+      const request = ++generation;
+      const lockOwner = lockedRef.current;
+      const current = () => request === generation;
+      const signal = AbortSignal.timeout(12_000);
+      const show = (value: Overview, node: string, nodeName: string) => {
+        if (current()) { setOverview(value); setSource({ node, nodeName }); setError(null); }
+      };
+      const fail = (error: unknown) => {
+        if (!current()) return;
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setOverview(null);
+          setSource(null);
+          if (error.status === 401) lockOwner?.();
+        }
+        setError(error instanceof Error ? error.message : String(error));
+      };
       try {
-        const o = await api<Overview>("/api/control/overview");
-        if (!alive) return;
-        setOverview(o); setSource({ node: "", nodeName: "" }); setError(null);
+        show(await api<Overview>("/api/control/overview", { signal }), "", "");
         return;
       } catch (e) {
-        if (!alive) return;
-        if (e instanceof ApiError && e.status === 401) { lockedRef.current?.(); return; }
-        if (!(e instanceof ApiError && e.status === 404)) { setError(e instanceof Error ? e.message : String(e)); return; }
+        if (!current()) return;
+        if (!(e instanceof ApiError && e.status === 404)) { fail(e); return; }
       }
-      // No Deck checkout here: the projects are the same everywhere, so take them from a peer.
-      let f: FleetNodes | null = null;
-      try { f = await fetchNodes(); } catch {}
-      for (const n of f?.nodes.filter((n) => n.online) ?? []) {
+      // With no local Deck, prefer the first readable peer. Retain the reason
+      // when a peer denied the read instead of declaring the checkout missing.
+      let fleet: FleetNodes;
+      try { fleet = await fetchNodes(); } catch (e) { fail(e); return; }
+      let failure: unknown;
+      for (const node of fleet.nodes.filter(n => n.online)) {
+        if (!current()) return;
         try {
-          const o = await apiOn<Overview>(n.id, "/api/control/overview", { signal: AbortSignal.timeout(12_000) });
-          if (!alive) return;
-          setOverview(o); setSource({ node: n.id, nodeName: n.name }); setError(null);
+          show(await readPrivateNode<Overview>(node.id, "/api/control/overview", AbortSignal.timeout(12_000)), node.id, node.name);
           return;
-        } catch {}
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 401) { fail(e); return; }
+          if (e instanceof ApiError && e.status === 403) failure = e;
+          else if (!failure && !(e instanceof ApiError && e.status === 404)) failure = e;
+        }
       }
-      if (alive) setError("No fleet dir configured on this node (set fleetDir in ~/.cyberdeck/config.json), and no paired node has one.");
+      fail(failure ?? new Error("No fleet dir configured on this node (set fleetDir in ~/.cyberdeck/config.json), and no paired node has one."));
     };
     load();
     const iv = setInterval(load, intervalMs);
-    return () => { alive = false; clearInterval(iv); };
+    return () => { generation++; clearInterval(iv); };
   }, [gen, intervalMs]);
   return { overview, source, error, refresh: () => setGen((g) => g + 1) };
 }
