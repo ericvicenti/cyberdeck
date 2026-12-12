@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, expect, test as bunTest } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { join } from "node:path";
+import { VIEW_NAMES } from "../ui/lib/navigation";
 
 // Real production React bundle, deterministic read-only API. No fleet, process,
 // media, authentication service, or user data is changed by these tests.
@@ -141,7 +142,7 @@ beforeEach(async () => {
   page.setDefaultTimeout(15000);
   page.on("pageerror",e => errors.push(e.message));
 });
-afterAll(async () => { for (const release of deferred.values()) release(); await browser?.close(); server.stop(true); });
+afterAll(async () => { for (const release of deferred.values()) release(); await page?.close(); await browser?.close(); server.stop(true); }, 30000);
 
 test("primary views have titles and unknown routes render a useful error on fresh open", async () => {
   for (const [route, expected] of [["fleet","Home"],["desktop","Desktop"],["applications","Applications"],["applications?app=afterglow&tab=music","Music · Afterglow"],["desk","Desk"],["services","Services"],["data","Data"],["cloud","Cloud"],["remote","Screen remote"]]) {
@@ -2094,3 +2095,49 @@ test("Seed machine recovery, the session target and Casework instructions fit a 
     }
   }
 });
+
+const primaryDefaults: Record<string, { query?: string; title: string }> = {
+  seed: { title: "Seed agents unavailable" },
+  storage: { query: "?node=self", title: "No storage item selected · Storage · Test" },
+  projects: { query: "?p=alpha", title: "Alpha project · Projects" },
+  agents: { query: "?run=run-a", title: "run-a · worker.log · Agents" },
+  edit: { title: "Choose a file · Editor" },
+  term: { query: "?session=one", title: "Shell one · Test · Sessions" },
+  cmux: { query: "?surface=s1", title: "First shell · cmux" },
+};
+
+for (const [view, label] of Object.entries(VIEW_NAMES)) {
+  test(`Primary root restores the canonical address and title for ${label}`, async () => {
+    const state = primaryDefaults[view];
+    const expectedHash = `#/${view}${state?.query || ""}`;
+    const expectedTitle = `${state?.title || label} · Cyberdeck`;
+    await go(view);
+    await title(expectedTitle);
+    expect(await hash()).toBe(expectedHash);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await title(expectedTitle);
+    expect(await hash()).toBe(expectedHash);
+
+    const tab = await browser.newPage();
+    try {
+      await tab.goto(page.url(), { waitUntil: "domcontentloaded" });
+      await tab.waitForFunction(value => document.title === value, expectedTitle);
+      expect(new URL(tab.url()).hash).toBe(expectedHash);
+    } finally {
+      await tab.close();
+    }
+
+    const next = view === "services" ? "controls" : "services";
+    const nextTitle = `${VIEW_NAMES[next]} · Cyberdeck`;
+    const before = await page.evaluate(() => history.length);
+    await page.evaluate(next => { location.hash = `#/${next}`; }, next);
+    await title(nextTitle);
+    expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    await page.goBack();
+    await title(expectedTitle);
+    expect(await hash()).toBe(expectedHash);
+    await page.goForward();
+    await title(nextTitle);
+    expect(await hash()).toBe(`#/${next}`);
+  });
+}

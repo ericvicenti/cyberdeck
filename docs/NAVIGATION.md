@@ -1803,3 +1803,13 @@ an offline report. An explicit unpair releases it. Seed and Sessions distinguish
 a denied peer bridge from an expired serving login. Neither falls back to another
 signer. Seed accepts `node=self` for the serving machine. Seed, Desk and Files
 remove unrelated query parameters before mounting their views.
+
+The root-route browser matrix enumerates every entry in `VIEW_NAMES`. For each
+entry it checks the canonical fragment and document title on first open, reload,
+a fresh browser context, Back and Forward. Its read-only fixtures cover a
+missing Seed bridge, an unselected storage item and the default project, agent
+run, shell and cmux surface. Repeat with a production build:
+
+```sh
+bun test tests/navigation-browser.test.ts --test-name-pattern '^Primary root restores'
+```
