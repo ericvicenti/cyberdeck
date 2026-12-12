@@ -3,9 +3,9 @@
 // (POST /api/seed-agents/sign), and every request to the agents server goes through the daemon's
 // same-origin proxy, opened by the cookie GET /api/seed-agents/session sets. See src/daemon/api/seed-agents.ts.
 // The node whose Seed identity is used is always explicit (`node`, "" = the daemon serving the page).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SeedAgentsHost, SeedAgentsRoute } from "@seed-hypermedia/agents-ui";
-import { api, navigate } from "./api";
+import { api, ApiError, navigate } from "./api";
 import { routeHash } from "./navigation";
 
 export type SeedAgentsSession = {
@@ -27,20 +27,24 @@ const toBase64 = (bytes: Uint8Array) => {
 const fromBase64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
 /** The agents UI host for a fixed local or paired node; keys stay on the signing daemon. */
-export function useSeedAgentsHost(node = ""): { host: SeedAgentsHost | null; session: SeedAgentsSession | null; error: string | null; retry: () => void } {
+export function useSeedAgentsHost(node = "", onLocked?: () => void): { host: SeedAgentsHost | null; session: SeedAgentsSession | null; error: Error | null; retry: () => void } {
+  const lock = useRef(onLocked);
+  lock.current = onLocked;
   const [session, setSession] = useState<SeedAgentsSession | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [host, setHost] = useState<SeedAgentsHost | null>(null);
   useEffect(() => {
-    let alive = true;
+    const request = new AbortController();
+    const requested = location.hash;
     setError(null);
     setHost(null);
+    setSession(null);
     // These routes are the serving daemon's own (it proxies and signs for a paired node by id).
     const prefix = node ? `/api/seed-agents/nodes/${encodeURIComponent(node)}` : "/api/seed-agents";
-    api<SeedAgentsSession>(`${prefix}/session`)
+    api<SeedAgentsSession>(`${prefix}/session`, {signal: request.signal})
       .then((s) => {
-        if (!alive) return;
+        if (request.signal.aborted) return;
         setSession(s);
         const origin = location.origin;
         setHost({
@@ -55,8 +59,19 @@ export function useSeedAgentsHost(node = ""): { host: SeedAgentsHost | null; ses
             : null,
         });
       })
-      .catch((e) => alive && setError(e instanceof Error ? e.message : String(e)));
-    return () => { alive = false; };
+      .catch(async (e: unknown) => {
+        if (request.signal.aborted) return;
+        // The remote Seed bridge and the serving daemon can both reject a read.
+        // Verify the local session before letting a remote 401 lock Cyberdeck.
+        if (node && e instanceof ApiError && e.status === 401) {
+          try { await api("/api/status", {signal: request.signal}); e = new ApiError(403, "The selected machine denied access."); }
+          catch (localError) { e = localError; }
+        }
+        if (request.signal.aborted) return;
+        if (e instanceof ApiError && e.status === 401 && location.hash === requested) lock.current?.();
+        setError(e instanceof Error ? e : new Error(String(e)));
+      });
+    return () => request.abort();
   }, [attempt, node]);
   return { host, session, error, retry: () => setAttempt((n) => n + 1) };
 }

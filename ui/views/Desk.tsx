@@ -46,9 +46,6 @@ function healthOf(h: unknown): { ok: boolean | null; label: string } {
 export function Desk({ params, onLocked, visible = true }: { params: URLSearchParams; onLocked: () => void; visible?: boolean }) {
   const requested = params.get("tab");
   const tab: GlanceTab = requested === "services" || requested === "agents" ? requested : "fleet";
-  useEffect(() => {
-    if (location.hash === routeHash("desk", params) && requested !== null && requested !== "services" && requested !== "agents") updateParams({ tab: null }, "replace");
-  }, [requested]);
   useRouteTitle(!visible || tab === "fleet" ? undefined : `${tab === "services" ? "Services" : "Agents"} · Desk`);
   const v = useVoice({ onLocked });
   const wasVisible = useRef(visible);

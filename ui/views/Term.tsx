@@ -142,7 +142,7 @@ function transcriptParams(params: URLSearchParams, next: Extract<SeedAgentsRoute
   for (const field of next.expandedTriggerContext || []) result.append("trigger-context", field);
   return result;
 }
-function NativeSeedSession({ id, node, params }: { id: string; node: string; params: URLSearchParams }) {
+function NativeSeedSession({ id, node, params, onLocked }: { id: string; node: string; params: URLSearchParams; onLocked?: () => void }) {
   const sessionId = id.replace(/^seed-/, "");
   const filter = params.get("filter") || undefined;
   const routeUrl = useMemo(() => (next: SeedAgentsRoute) => next.key === "agent-session" && next.sessionId === sessionId
@@ -203,11 +203,12 @@ function NativeSeedSession({ id, node, params }: { id: string; node: string; par
   };
   const canonical = transcriptParams(params, route);
   useEffect(() => {
-    if (transcriptKeys.some(key => JSON.stringify(params.getAll(key)) !== JSON.stringify(canonical.getAll(key)))) writeRoute("term", canonical, "replace");
+    if (location.hash === routeHash("term", params) && transcriptKeys.some(key => JSON.stringify(params.getAll(key)) !== JSON.stringify(canonical.getAll(key)))) writeRoute("term", canonical, "replace");
   }, [params.toString(), canonical.toString()]);
   return (
     <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading Seed agents…</div>}>
       <SeedAgentsEmbed
+        onLocked={onLocked}
         node={node}
         title={`${sessionId} · Seed session`}
         route={route}
@@ -411,7 +412,7 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
         </div>
       )}
       {/* Seed's view needs only the id, so it opens before the session list catches up. */}
-      {seedSelected && <NativeSeedSession key={`${activeNode}:${active}`} id={active} node={activeNode} params={params} />}
+      {seedSelected && <NativeSeedSession key={`${activeNode}:${active}`} id={active} node={activeNode} params={params} onLocked={onLocked} />}
       {current && current.tool !== "seed" && (!adding || attached === currentKey) && (
         <div className={adding ? "hidden" : "flex min-h-0 flex-1 flex-col"} inert={adding}>
           <TermPane key={currentKey} session={current} onStatus={(s) => setStatuses((m) => (m[currentKey] === s ? m : { ...m, [currentKey]: s }))} onRemove={() => close(current)} />

@@ -1969,3 +1969,128 @@ test("Services waits for a cold inventory read while a later poll is still outst
     expect(await hash()).toBe(typedService);
   } finally {for(const release of [...initial,...later]) release();}
 });
+
+test("Seed waits for the requested machine and never opens another signer for an offline or unknown link", async () => {
+  let state = "offline", handshakes = 0;
+  let release!:()=>void;
+  const hold = new Promise<void>(resolve => {release=resolve;});
+  const direct = "#/seed?node=peer-a&r=session%2Fsaved";
+  await page.route("**/api/fleet/nodes", async route => {
+    if (state === "offline") await hold;
+    return route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:
+      state==="missing" ? [] : [{id:"peer-a",name:"Peer A",online:state==="ready"}]}}).catch(()=>{});
+  });
+  await page.route("**/api/seed-agents/**/session", route => {
+    handshakes++; return route.fulfill({status:503,json:{error:"Machine is now reachable but the bridge is unavailable"}});
+  });
+  try {
+    await go(direct.slice(2));
+    await title("Reading machines · Seed · peer-a · Cyberdeck");
+    expect(handshakes).toBe(0);
+    release(); await title("Machine offline · Seed · Peer A · Cyberdeck");
+    expect(handshakes).toBe(0);
+    state="missing"; await page.getByRole("button",{name:"Retry reading machines"}).click();
+    await title("Machine not found · Seed · peer-a · Cyberdeck");expect(handshakes).toBe(0);
+    await page.reload(); await title("Machine not found · Seed · peer-a · Cyberdeck");
+    expect(await hash()).toBe(direct);expect(handshakes).toBe(0);
+    const length=await page.evaluate(()=>history.length);
+    state="ready"; await page.getByRole("button",{name:"Retry reading machines"}).click();
+    await title("Seed agents unavailable · Cyberdeck"); expect(handshakes).toBeGreaterThan(0);
+    expect(await hash()).toBe(direct); expect(await page.evaluate(()=>history.length)).toBe(length);
+  } finally {release();}
+});
+
+test("Seed peer bridge denial distinguishes the serving login and preserves a nested URL", async () => {
+  const direct="seed?node=peer-a&r=session%2Fsaved";
+  await page.route("**/api/seed-agents/nodes/peer-a/session",route=>route.fulfill({status:401,json:{error:"Unauthorized"}}));
+  await go(direct); await title("Access denied · Seed · Peer A · Cyberdeck");
+  expect(await page.getByRole("alert").innerText()).toContain("selected machine denied access");
+  await page.reload(); await title("Access denied · Seed · Peer A · Cyberdeck");
+  await page.route("**/api/status",route=>route.fulfill({status:401,json:{error:"Expired"}}));
+  await page.getByRole("button",{name:"Retry",exact:true}).click(); await title("Locked · Cyberdeck");
+  expect(await hash()).toBe("#/"+direct);
+});
+
+test("Seed keeps its mounted content through a transient machine outage and clears a hidden title", async () => {
+  await page.clock.install();
+  let online = true, opens = 0;
+  await page.route("**/api/fleet/nodes",route=>route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:[{id:"peer-a",name:"Peer A",online}]}}));
+  await page.route("**/api/seed-agents/nodes/peer-a/session",route=>{
+    opens++;
+    return route.fulfill({json:{available:false,reachable:false,accountUid:null,identity:"fixture",agentsUrl:"http://fixture.invalid",serverPath:"/seed-fixture",hmPath:"/hm-fixture"}});
+  });
+  await go("seed?node=peer-a");
+  await title("Seed identity unavailable · Cyberdeck");
+  const surface=page.getByTestId("seed-agents");
+  await surface.evaluate(el=>el.setAttribute("data-proof","original"));
+  const count=opens, address=page.url();
+  online=false;await page.clock.fastForward(31000);
+  await title("Machine offline · Seed · Peer A · Cyberdeck");
+  expect(await surface.isHidden()).toBe(true);
+  online=true;await page.getByRole("button",{name:"Retry reading machines"}).click();
+  await title("Seed identity unavailable · Cyberdeck");
+  expect(await surface.getAttribute("data-proof")).toBe("original");
+  expect(await surface.isVisible()).toBe(true); expect(opens).toBe(count);
+  expect(page.url()).toBe(address);
+});
+
+test("Seed, Files and Desk remove unrelated state while keeping their canonical selection on reload", async () => {
+  const paths:string[]=[];
+  await page.route("**/api/seed-agents/**",route=>{
+    paths.push(new URL(route.request().url()).pathname);
+    return route.fulfill({status:503,json:{error:"Selected local bridge is offline"}});
+  });
+  await go("seed?r=session%2Fone&r=session%2Ftwo&junk=1&node=self");
+  await title("Seed agents unavailable · Cyberdeck");expect(await hash()).toBe("#/seed?r=session%2Fone");
+  expect(paths.includes("/api/seed-agents/session")).toBe(true);
+  expect(paths.some(p=>p.includes("/nodes/self/"))).toBe(false);
+  await go("files?path=%2Ftree-fixture&q=jazz&panel=foreign&unknown=2&node=self");
+  await page.getByTestId("files-table").waitFor();
+  expect(await hash()).toBe("#/files?path=%2Ftree-fixture&q=jazz");
+  await page.evaluate(()=>{location.hash="#/desk?tab=agents&tab=services&r=foreign&node=peer-a";});
+  await title("Agents · Desk · Cyberdeck"); expect(await hash()).toBe("#/desk?tab=agents");
+  await page.reload();await title("Agents · Desk · Cyberdeck");
+  await page.goBack();await page.getByTestId("files-table").waitFor();
+  expect(await hash()).toBe("#/files?path=%2Ftree-fixture&q=jazz");
+});
+
+test("Sessions waits for the paired Seed signer and retries a denied bridge without changing the session", async () => {
+  let online=false,signerStatus=403;
+  const handshakes:string[]=[];
+  await page.route("**/api/fleet/nodes",route=>route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:[{id:"peer-a",name:"Peer A",online}]}}));
+  await page.route("**/api/seed-agents/**/session",route=>{
+    handshakes.push(new URL(route.request().url()).pathname);
+    return signerStatus===200 ? route.fulfill({json:{available:false,reachable:false,accountUid:null,identity:"fixture",agentsUrl:"http://fixture.invalid",serverPath:"/seed-fixture",hmPath:"/hm-fixture"}}) :
+      route.fulfill({status:signerStatus,json:{error:"Signer access denied"}});
+  });
+  await go("term?node=peer-a&session=seed-recorded");
+  await title("Machine offline · Seed · Peer A · Cyberdeck");expect(handshakes).toEqual([]);
+  const address=page.url(), length=await page.evaluate(()=>history.length);
+  online=true;await page.getByRole("button",{name:"Retry reading machines"}).click();
+  await title("Access denied · Seed · Peer A · Cyberdeck");
+  signerStatus=200;await page.getByRole("button",{name:"Retry",exact:true}).click();
+  await title("Seed identity unavailable · Cyberdeck");
+  expect(handshakes.length).toBeGreaterThan(0);
+  expect(new Set(handshakes)).toEqual(new Set(["/api/seed-agents/nodes/peer-a/session"]));
+  expect(page.url()).toBe(address);expect(await page.evaluate(()=>history.length)).toBe(length);
+});
+
+test("Seed machine recovery, the session target and Casework instructions fit a phone and a desktop", async () => {
+  await page.route("**/api/fleet/nodes",route=>route.fulfill({json:{self:{nodeId:"local",name:"Test"},nodes:[{id:"sleeping",name:"Sleeping",online:false}]}}));
+  const states = [
+    {name:"seed-offline", path:"seed?node=sleeping", control:"Retry reading machines"},
+    {name:"term-offline", path:"term?new=1&target=sleeping", control:"Open"},
+    {name:"casework-connect", path:"applications?panel=connect", control:"Show pairing QR"},
+  ];
+  const shots=process.env.CYBERDECK_NAV_SHOTS;
+  for(const width of [390,1280]) for(const colorScheme of ["light","dark"] as const) {
+    await page.setViewportSize({width,height:800}); await page.emulateMedia({colorScheme});
+    for(const state of states) {
+      await go(state.path);
+      const button=page.getByRole("button",{name:state.control,exact:true});
+      await button.waitFor();
+      expect(await button.evaluate(el=>el.getBoundingClientRect().right<=innerWidth)).toBe(true);
+      if(shots) await page.screenshot({path:join(shots,`${state.name}-${width}-${colorScheme}.png`),animations:"disabled"});
+    }
+  }
+});

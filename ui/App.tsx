@@ -120,7 +120,7 @@ export function App() {
       {route.view === "storage" && <Storage params={route.params} onLocked={lock} />}
       {route.view === "decisions" && <Decisions params={route.params} onLocked={lock} />}
       {route.view === "projects" && <Projects params={route.params} onLocked={lock} />}
-      {route.view === "seed" && <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading Seed agents…</div>}><SeedAgents params={route.params} key={`seed-${nodeId}`} /></Suspense>}
+      {route.view === "seed" && <Suspense fallback={<div className="p-6 text-xs text-zinc-500">Loading Seed agents…</div>}><SeedAgents params={route.params} onLocked={lock} key={`seed-${nodeId}`} /></Suspense>}
       {route.view === "agents" && <Agents params={route.params} onLocked={lock} />}
       {route.view === "services" && <Services params={route.params} onLocked={lock} />}
       {route.view === "data" && <Data params={route.params} onLocked={lock} />}

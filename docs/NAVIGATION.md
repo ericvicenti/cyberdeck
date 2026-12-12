@@ -1795,3 +1795,11 @@ From a built checkout, repeat the browser checks with:
 bun test tests/navigation-browser.test.ts --test-name-pattern '^(Services |Sessions restores local aliases|Sessions identifies)'
 bun test tests/term-navigation.test.ts tests/embedded-navigation.test.ts tests/afterglow-navigation.test.ts tests/casework-navigation.test.ts --timeout 45000
 ```
+
+A paired Seed link waits for fleet discovery before opening the named machine's
+signing bridge. Missing machines, offline peers and unreadable fleet lists have
+distinct titles and a read-only retry. An open peer view keeps its content through
+an offline report. An explicit unpair releases it. Seed and Sessions distinguish
+a denied peer bridge from an expired serving login. Neither falls back to another
+signer. Seed accepts `node=self` for the serving machine. Seed, Desk and Files
+remove unrelated query parameters before mounting their views.

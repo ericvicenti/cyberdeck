@@ -15,7 +15,7 @@ export const VIEW_NAMES: Record<string, string> = {
 };
 
 const primaryFilters = new Map<string, string[]>([
-  ["controls", []], ["fleet", ["networkFrom", "networkTo"]],
+  ["controls", []], ["seed", ["node", "r"]], ["desk", ["tab"]], ["fleet", ["networkFrom", "networkTo"]],
   ["agents", ["run", "task", "log", "follow", "handoff", "project", "q", "host", "tool", "page"]],
   ["projects", ["p", "q", "page"]], ["services", ["host", "svc", "type"]], ["data", ["node", "root", "q", "page"]],
 ]);
@@ -98,6 +98,8 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "seed" && params.get("node") === "self") params.delete("node");
+  if (view === "desk" && !["agents", "services"].includes(params.get("tab") || "")) params.delete("tab");
   if (view === "term") canonicalizeSessionParams(params);
   if (view === "disks") return { view, params: diskParams(readDiskSelection(params)) };
   if (view === "decisions") return { view, params: decisionParams(params.getAll("item"), params.get("panel") === "add") };
@@ -163,6 +165,8 @@ export function fileTreeContains(parent: string, path: string) {
 }
 
 function canonicalizeFileParams(params: URLSearchParams) {
+  const supported = ["selected", "tree", "home-tree", "hidden", "sort", "order", "deep", "q", "path", "info", "node", "permissions", "create"];
+  for (const key of new Set(params.keys())) if (!supported.includes(key)) params.delete(key);
   const selected = [...new Set(params.getAll("selected").filter(fileName))].sort();
   const tree = [...new Set(params.getAll("tree").filter(path =>
     path === "/" || (path.startsWith("~/") || path.startsWith("/")) &&
