@@ -1813,3 +1813,8 @@ run, shell and cmux surface. Repeat with a production build:
 ```sh
 bun test tests/navigation-browser.test.ts --test-name-pattern '^Primary root restores'
 ```
+
+Sessions selects the newest creation timestamp across eligible machines. When
+timestamps tie, it orders by machine ID (local first), then by session ID.
+The same unselected link therefore picks the same shell when peers answer in a
+different order.

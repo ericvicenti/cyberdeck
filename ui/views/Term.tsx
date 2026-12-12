@@ -236,6 +236,11 @@ export type SessionDraftStore = {
   generation: number;
 };
 
+function compareSessionIds(left: string, right: string) {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
 export function Term({ params, onLocked, drafts }: { params: URLSearchParams; onLocked?: () => void; drafts: SessionDraftStore }) {
   const { sessions: all, nodes, states, fleetError, refresh, replace } = useLiveSessions(4000);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -251,8 +256,10 @@ export function Term({ params, onLocked, drafts }: { params: URLSearchParams; on
   const targets = useMemo(() => targetsOf(nodes), [nodes]);
   const nameOf = (id: string) => targets.find((t) => t.id === id)?.name ?? (id || "local");
 
-  // newest first, every machine
-  const sessions = useMemo(() => [...all].sort((a, b) => b.createdAt - a.createdAt), [all]);
+  // Simultaneous sessions have the same order whichever machine answers first.
+  const sessions = useMemo(() => [...all].sort((a, b) =>
+    b.createdAt - a.createdAt || compareSessionIds(a.node, b.node) || compareSessionIds(a.id, b.id)
+  ), [all]);
   const shown = useMemo(() => (filterNode === "*" ? sessions : sessions.filter((s) => s.node === filterNode)), [sessions, filterNode]);
   const current = sessions.find((s) => s.id === active && s.node === activeNode) ?? null;
   // An unselected filtered link defaults within that machine. An explicit

@@ -2141,3 +2141,33 @@ for (const [view, label] of Object.entries(VIEW_NAMES)) {
     expect(await hash()).toBe(`#/${next}`);
   });
 }
+
+test("Sessions with equal timestamps select the same shell when peers answer before the local machine", async () => {
+  const local = Promise.withResolvers<void>();
+  const peers = new Set<string>();
+  const bothPeers = Promise.withResolvers<void>();
+  await page.route(/\/(?:api|proxy)\/sessions$/, async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/sessions") {
+      await local.promise;
+      await route.fulfill({ json: { sessions: [session("two"), session("one")] } });
+    } else {
+      await route.fulfill({ json: { sessions: [session("remote")] } });
+      peers.add(path);
+      if (peers.size === 2) bothPeers.resolve();
+    }
+  });
+  try {
+    await go("term");
+    await bothPeers.promise;
+    expect(await hash()).toBe("#/term");
+    local.resolve();
+    await title("Shell one · Test · Sessions · Cyberdeck");
+    expect(await hash()).toBe("#/term?session=one");
+    const labels = await page.getByTestId("term-tab").getByRole("button").allTextContents();
+    expect(labels.indexOf("Shell one")).toBeGreaterThanOrEqual(0);
+    expect(labels.indexOf("Shell two")).toBeGreaterThan(labels.indexOf("Shell one"));
+  } finally {
+    local.resolve();
+  }
+});
