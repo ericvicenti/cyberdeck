@@ -145,17 +145,24 @@ export function useOverview(onLocked?: () => void, intervalMs = 30_000): { overv
   const lockedRef = useRef(onLocked);
   lockedRef.current = onLocked;
   useEffect(() => {
+    const lifetime = new AbortController();
     let generation = 0;
+    let published = 0;
+    // The Deck CLI can take 60 seconds. Shorter polling intervals must not
+    // starve a slow, successful first read or overwrite a newer result.
+    const readSignal = () => AbortSignal.any([lifetime.signal, AbortSignal.timeout(75_000)]);
     const load = async () => {
       const request = ++generation;
       const lockOwner = lockedRef.current;
-      const current = () => request === generation;
-      const signal = AbortSignal.timeout(12_000);
+      const current = () => !lifetime.signal.aborted && request >= published;
       const show = (value: Overview, node: string, nodeName: string) => {
-        if (current()) { setOverview(value); setSource({ node, nodeName }); setError(null); }
+        if (!current()) return;
+        published = request;
+        setOverview(value); setSource({ node, nodeName }); setError(null);
       };
       const fail = (error: unknown) => {
-        if (!current()) return;
+        if (!current() || request !== generation) return;
+        published = request;
         if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
           setOverview(null);
           setSource(null);
@@ -164,7 +171,7 @@ export function useOverview(onLocked?: () => void, intervalMs = 30_000): { overv
         setError(error instanceof Error ? error.message : String(error));
       };
       try {
-        show(await api<Overview>("/api/control/overview", { signal }), "", "");
+        show(await api<Overview>("/api/control/overview", { signal: readSignal() }), "", "");
         return;
       } catch (e) {
         if (!current()) return;
@@ -178,7 +185,7 @@ export function useOverview(onLocked?: () => void, intervalMs = 30_000): { overv
       for (const node of fleet.nodes.filter(n => n.online)) {
         if (!current()) return;
         try {
-          show(await readPrivateNode<Overview>(node.id, "/api/control/overview", AbortSignal.timeout(12_000)), node.id, node.name);
+          show(await readPrivateNode<Overview>(node.id, "/api/control/overview", readSignal()), node.id, node.name);
           return;
         } catch (e) {
           if (e instanceof ApiError && e.status === 401) { fail(e); return; }
@@ -190,7 +197,7 @@ export function useOverview(onLocked?: () => void, intervalMs = 30_000): { overv
     };
     load();
     const iv = setInterval(load, intervalMs);
-    return () => { generation++; clearInterval(iv); };
+    return () => { lifetime.abort(); clearInterval(iv); };
   }, [gen, intervalMs]);
   return { overview, source, error, refresh: () => setGen((g) => g + 1) };
 }

@@ -1945,3 +1945,27 @@ test("Services ignores a slower inventory failure after a newer poll resolves th
     expect(await page.getByRole("alert").count()).toBe(0);
   } finally { reply(); }
 });
+
+test("Services waits for a cold inventory read while a later poll is still outstanding", async () => {
+  const initial: (()=>void)[] = [], later: (()=>void)[] = [];
+  let first = true;
+  await page.clock.install();
+  await page.route("**/api/control/overview", async request => {
+    await new Promise<void>(resolve => (first ? initial : later).push(resolve));
+    await request.fulfill({json:serviceInventory}).catch(()=>{});
+  });
+  try {
+    await go(typedService.slice(2));
+    for(let i=0; initial.length<2 && i<100;i++) await Bun.sleep(15);
+    await settle();
+    expect(initial.length).toBeGreaterThanOrEqual(2);
+    first = false;
+    await page.clock.fastForward(61_000);
+    for(let i=0; later.length<2 && i<100;i++) await Bun.sleep(15);
+    expect(later.length).toBeGreaterThanOrEqual(2);
+    for(const release of initial) release();
+    await page.locator('a[aria-current="location"]').waitFor();
+    await title("Test / db #1 / http · Services · Cyberdeck");
+    expect(await hash()).toBe(typedService);
+  } finally {for(const release of [...initial,...later]) release();}
+});
