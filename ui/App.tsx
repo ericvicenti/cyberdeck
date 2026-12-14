@@ -101,12 +101,19 @@ export function App() {
     };
   }, [locked]);
 
-  if (locked) return <TokenGate />;
   const lock = () => {
     if (location.hash !== routeHash(route.view, route.params)) return;
     sessionDrafts.values.clear(); sessionDrafts.pending.clear(); sessionDrafts.generation++;
     setLocked(true);
   };
+
+  // Empty private views may never issue their own read. Use the initial
+  // serving machine response there, leaving offline controller settings usable.
+  useEffect(() => {
+    if (!locked && !fleet && fleetUnauthorized && knownRoute && route.view !== "controls") lock();
+  }, [locked, fleet, fleetUnauthorized, knownRoute, route]);
+
+  if (locked) return <TokenGate />;
   const isActive = (v: string) => route.view === v || (v === "files" && route.view === "edit");
   const onlineCount = fleet ? fleet.nodes.filter((n) => n.online).length : 0;
   const selfName = fleet?.self.name ?? "local";

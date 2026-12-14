@@ -2171,3 +2171,85 @@ test("Sessions with equal timestamps select the same shell when peers answer bef
     local.resolve();
   }
 });
+
+for (const view of Object.keys(VIEW_NAMES)) {
+  if (view === "controls") continue;
+  test(`Signed-out primary link restores the token gate for ${view}`, async () => {
+    locked = true;
+    try {
+      await go(view);
+      await page.getByPlaceholder("access token").waitFor();
+      await title("Locked · Cyberdeck");
+      const before = await page.evaluate(() => history.length);
+      await page.getByPlaceholder("access token").fill("fixture-token");
+      await page.getByRole("button", { name: "Unlock", exact: true }).click();
+      const state = primaryDefaults[view];
+      await title(`${state?.title || VIEW_NAMES[view]} · Cyberdeck`);
+      expect(await hash()).toBe(`#/${view}${state?.query || ""}`);
+      expect(await page.evaluate(() => history.length)).toBe(before);
+    } finally { locked = false; }
+  });
+}
+
+test("Signed-out local Controls remain usable until a private link opens", async () => {
+  locked = true;
+  try {
+    await go("controls");
+    await page.getByTestId("controls-view").waitFor();
+    await title("Controls · Cyberdeck");
+    await page.evaluate(() => { location.hash = "#/storage"; });
+    await title("Locked · Cyberdeck");
+    expect(await hash()).toBe("#/storage?node=self");
+  } finally { locked = false; }
+});
+
+test("Storage keeps one canonical peer link through denial, retry and history", async () => {
+  const target = "#/storage?filesystem=tank%2Firis&mount=%2Fmnt%2FIris+ambience&node=peer-a";
+  let denied = true;
+  await page.route("**/api/nodes/peer-a/proxy/disks", route => denied
+    ? route.fulfill({ status: 401, json: { error: "Denied" } }) : route.continue());
+  await go("controls");
+  const before = await page.evaluate(() => history.length);
+  await page.evaluate(link => { location.hash = link; }, target + "&node=peer-b&mount=wrong&q=unused");
+  await title("Storage access denied · Peer A · Cyberdeck");
+  expect(await hash()).toBe(target);
+  denied = false;
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  await title("/mnt/Iris ambience · Storage · Peer A · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(before + 1);
+  await page.goBack();
+  await title("Controls · Cyberdeck");
+  await page.goForward();
+  await title("/mnt/Iris ambience · Storage · Peer A · Cyberdeck");
+  expect(await hash()).toBe(target);
+  denied = true;
+  await page.route("**/api/status", route => route.fulfill({ status: 401, json: { error: "Expired" } }));
+  await page.reload();
+  await title("Locked · Cyberdeck");
+  expect(await hash()).toBe(target);
+});
+
+test("Storage applies delayed login failures to the current volume only while its machine is selected", async () => {
+  for (const leave of [true, false]) {
+    const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+    const first = "#/storage?filesystem=tank&mount=%2Fold&node=peer-a";
+    const next = leave ? "#/controls" : first.replace("old", "new");
+    await page.route("**/api/nodes/peer-a/proxy/disks", async route => {
+      started.resolve();
+      await release.promise;
+      await route.fulfill({ status: 401, json: { error: "Expired" } });
+    }, { times: 1 });
+    await page.route("**/api/status", route => route.fulfill({ status: 401, json: { error: "Expired" } }));
+    await go(first.slice(2));
+    await started.promise;
+    await page.evaluate(hash => { location.hash = hash; }, next);
+    if (leave) await title("Controls · Cyberdeck");
+    else await page.getByRole("heading", { name: "/new" }).waitFor();
+    const response = page.waitForResponse("**/api/nodes/peer-a/proxy/disks");
+    release.resolve();
+    await response;
+    await settle();
+    await title(leave ? "Controls · Cyberdeck" : "Locked · Cyberdeck");
+    expect(await hash()).toBe(next);
+  }
+});

@@ -1818,3 +1818,24 @@ Sessions selects the newest creation timestamp across eligible machines. When
 timestamps tie, it orders by machine ID (local first), then by session ID.
 The same unselected link therefore picks the same shell when peers answer in a
 different order.
+
+### Opening private links while signed out (December 14)
+
+The first fleet discovery response can open the token gate even when the
+requested private view has no item to read (Storage and Editor). Local
+controller settings and unknown-route errors remain accessible. A background
+discovery failure after a successful fleet read does not trigger this fallback.
+The signed-out matrix checks unlock, final address, title and history length
+for all private roots. It exercises local Controls separately.
+
+Storage accepts only the first filesystem, mount and node values, defaulting
+to node=self before the view mounts. A peer 401 checks the serving login,
+including on the legacy dashboard path. A denied peer offers Retry at the
+same URL and clears prior readings. A delayed login failure follows the
+current volume on that machine and cannot lock a view that has left it.
+
+```sh
+bun run build
+bun test tests/navigation-browser.test.ts -t 'Signed-out|Storage keeps|Storage applies|Primary root'
+bun test tests/storage-navigation.test.ts
+```

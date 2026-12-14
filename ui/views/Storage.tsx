@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { DiskInfo } from "../../src/daemon/api/dashboard";
-import { apiOn, ApiError, fmtBytes, navigate } from "../lib/api";
+import { readPrivateNode, ApiError, fmtBytes, navigate } from "../lib/api";
 import { useFleet } from "../lib/fleet";
 import { findStorageDisk, storageWarning } from "../lib/storage";
 import { Meter, severity } from "../components/Widgets";
-import { readRoute, routeHash, useRouteTitle, writeRoute } from "../lib/navigation";
+import { readRoute, useRouteTitle } from "../lib/navigation";
 
 export function Storage({ params, onLocked }: { params: URLSearchParams; onLocked: () => void }) {
   const { fleet, error: fleetError, refresh: refreshFleet } = useFleet();
@@ -29,17 +29,6 @@ export function Storage({ params, onLocked }: { params: URLSearchParams; onLocke
   const loading = eligible && (!current || current.pending);
 
   useEffect(() => {
-    if (location.hash !== routeHash("storage", params)) return;
-    const canonical = new URLSearchParams(params);
-    canonical.set("node", requested || "self");
-    for (const key of ["filesystem", "mount"]) {
-      const value = params.get(key);
-      if (value) canonical.set(key, value); else canonical.delete(key);
-    }
-    writeRoute("storage", canonical, "replace");
-  }, [params.toString()]);
-
-  useEffect(() => {
     let active = true, generation = 0;
     if (!eligible) return;
     const ownsNode = () => {
@@ -51,21 +40,21 @@ export function Storage({ params, onLocked }: { params: URLSearchParams; onLocke
       setReading(previous => ({ ...(previous?.node === node ? previous : {}), node, pending: true, error: undefined }));
       try {
         let result: { at: number; disks: DiskInfo[] };
-        try { result = await apiOn(node, "/api/disks"); }
+        try { result = await readPrivateNode(node, "/api/disks"); }
         catch (error) {
           if (!(error instanceof ApiError) || error.status !== 404) throw error;
           // Older running daemons already include these readings in dashboard.
           // Keep their sessions alive instead of requiring a service restart.
           if (!active || request !== generation || !ownsNode()) return;
-          result = await apiOn(node, "/api/dashboard");
+          result = await readPrivateNode(node, "/api/dashboard");
         }
         const valid = Number.isFinite(result?.at) && Array.isArray(result.disks) && result.disks.every(disk => disk && typeof disk.filesystem === "string" && typeof disk.mount === "string" && Array.isArray(disk.paths) && disk.paths.every(path => typeof path === "string") && [disk.totalBytes, disk.usedBytes, disk.freeBytes, disk.percent].every(Number.isFinite) && (!disk.trend || [disk.trend.lossPerDay, disk.trend.samples, disk.trend.spanDays].every(Number.isFinite)));
         if (!valid) throw new ApiError(502, "Invalid storage response");
         if (active && request === generation && ownsNode()) setReading({ node, ...result, pending: false });
       } catch (error) {
         if (active && request === generation && ownsNode()) {
-          setReading(previous => ({ ...(previous?.node === node ? previous : {}), node, error, pending: false }));
-          if (!node && error instanceof ApiError && error.status === 401) onLocked();
+          const denied = error instanceof ApiError && [401, 403].includes(error.status);
+          setReading(previous => ({ ...(!denied && previous?.node === node ? previous : {}), node, error, pending: false }));
         }
       }
     };
@@ -73,6 +62,10 @@ export function Storage({ params, onLocked }: { params: URLSearchParams; onLocke
     const timer = setInterval(load, 60_000);
     return () => { active = false; clearInterval(timer); };
   }, [node, eligible, attempt]);
+
+  // A poll can finish after moving between volumes on the same machine.
+  // Apply a serving-login failure to the current route, never the old callback.
+  useEffect(() => { if (eligible && status === 401) onLocked(); }, [eligible, status, onLocked]);
 
   const disk = current?.disks && selected ? findStorageDisk(current.disks, filesystem!, mount!) : null;
   const warning = disk && storageWarning(disk);

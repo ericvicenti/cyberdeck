@@ -15,7 +15,7 @@ export const VIEW_NAMES: Record<string, string> = {
 };
 
 const primaryFilters = new Map<string, string[]>([
-  ["controls", []], ["seed", ["node", "r"]], ["desk", ["tab"]], ["fleet", ["networkFrom", "networkTo"]],
+  ["storage", ["node", "filesystem", "mount"]], ["controls", []], ["seed", ["node", "r"]], ["desk", ["tab"]], ["fleet", ["networkFrom", "networkTo"]],
   ["agents", ["run", "task", "log", "follow", "handoff", "project", "q", "host", "tool", "page"]],
   ["projects", ["p", "q", "page"]], ["services", ["host", "svc", "type"]], ["data", ["node", "root", "q", "page"]],
 ]);
@@ -98,6 +98,7 @@ export function readRoute(hash = location.hash): Route {
       else params.delete(key);
     }
   }
+  if (view === "storage" && !params.has("node")) params.set("node", "self");
   if (view === "seed" && params.get("node") === "self") params.delete("node");
   if (view === "desk" && !["agents", "services"].includes(params.get("tab") || "")) params.delete("tab");
   if (view === "term") canonicalizeSessionParams(params);
