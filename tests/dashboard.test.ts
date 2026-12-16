@@ -246,6 +246,18 @@ describe("GET /api/dashboard", () => {
   test("requires auth", async () => {
     expect((await fetch(`${srv.base}/api/dashboard`)).status).toBe(401);
   });
+
+  test("GET /api/deploy returns just the deploy state (what the fleet-wide `deploy` MCP tool reads from peers)", async () => {
+    const res = await srv.api("/api/deploy");
+    expect(res.status).toBe(200);
+    const d = await res.json();
+    expect(d.commit).toMatch(/^[a-f0-9]{7,}$/);
+    expect(typeof d.behind).toBe("number");
+    expect(typeof d.ahead).toBe("number");
+    expect(typeof d.updating).toBe("boolean");
+    expect(d.checkedAt).toBeGreaterThan(0);
+    expect((await fetch(`${srv.base}/api/deploy`)).status).toBe(401);
+  });
 });
 
 describe("limit resets", () => {

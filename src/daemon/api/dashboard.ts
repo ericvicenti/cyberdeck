@@ -614,6 +614,7 @@ export function registerDashboardRoutes(app: Hono, db: Database, cfg: CyberdeckC
   const firstSample = setTimeout(sample, 60_000);
   sampler.unref?.(); firstSample.unref?.();
 
+  app.get("/api/deploy", async (c) => c.json(await deploy(Boolean(c.req.query("fresh")))));
   app.get("/api/disks", async (c) => c.json({ at: Date.now(), disks: await ownDisks() }));
   app.get("/api/disks/usage", async (c) => {
     const waitMs = Math.min(Math.max(Number(c.req.query("wait")) || 0, 0), 30_000);

@@ -147,7 +147,7 @@ describe("mcp tools", () => {
     const client = await connect(srv.base);
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
-    expect(names).toEqual(["announce", "collab_add", "collab_run", "collab_tasks", "deck_context", "delegate", "delegate_result", "disk_usage", "disks", "documents", "edit_file", "fleet_status", "free_space", "grep", "handoff", "handoff_note", "hosts", "list_dir", "listen", "media", "note", "open_url", "projects", "read_document", "read_file", "repos", "repos_detail", "run_log", "scan", "service_logs", "services", "services_restart", "sessions", "sessions_search", "shell", "status", "todo", "todo_add", "todo_done", "write_file"]);
+    expect(names).toEqual(["announce", "collab_add", "collab_run", "collab_tasks", "deck_context", "delegate", "delegate_result", "deploy", "disk_usage", "disks", "documents", "edit_file", "fleet_status", "free_space", "grep", "handoff", "handoff_note", "hosts", "list_dir", "listen", "media", "note", "open_url", "projects", "read_document", "read_file", "repos", "repos_detail", "run_log", "scan", "service_logs", "services", "services_restart", "sessions", "sessions_search", "shell", "status", "todo", "todo_add", "todo_done", "write_file"]);
     for (const t of tools) {
       expect(t.name).toMatch(/^[a-z0-9_]{1,40}$/);
       expect(t.description?.length ?? 0).toBeGreaterThan(20);
@@ -474,6 +474,30 @@ describe("mcp brief mode", () => {
     await client.close();
   });
 
+  test("deploy walks this node and every peer, names the ones unreachable, and brief carries the row count", async () => {
+    srv.db.query("INSERT INTO nodes (id, name, url, token, added_at) VALUES (?, ?, ?, ?, ?)").run("n-bare-d", "bare", bare.base, TEST_TOKEN, Date.now());
+    srv.db.query("INSERT INTO nodes (id, name, url, token, added_at) VALUES (?, ?, ?, ?, ?)").run("n-ghost-d", "ghost", "http://127.0.0.1:9", "x", Date.now());
+    const client = await connect(srv.base);
+    try {
+      const full = parsed(await call(client, "deploy"));
+      expect(full.rows.map((r: any) => r.host)).toEqual(["test-node", "bare", "ghost"]);
+      expect(full.rows[0]).toMatchObject({ host: "test-node", via: "self" });
+      expect(typeof full.rows[0].deploy.commit).toBe("string");
+      expect(full.rows[1]).toMatchObject({ host: "bare", via: "cyberdeck" });
+      expect(full.rows[2]).toMatchObject({ host: "ghost", via: "cyberdeck" });
+      expect(full.rows[2].error).toBeTruthy();
+      const brief = await call(client, "deploy", { brief: true });
+      const t = brief.content[0].text!;
+      expect(t).toContain("ghost");
+      expect(t).toContain("unreachable");
+      expect((brief.structuredContent as any).hosts).toBe(3);
+      expect((brief.structuredContent as any).unreachable).toEqual(["ghost"]);
+    } finally {
+      srv.db.query("DELETE FROM nodes WHERE id IN ('n-bare-d', 'n-ghost-d')").run();
+      await client.close();
+    }
+  });
+
   test("fleet_status counts a host the tailnet calls offline as online when its paired node answers Cyberdeck", async () => {
     process.env.DECK_STUB_OFF_TAILNET = "bare,ghost";
     const own = startTestServer(testConfig({ fleetDir: FLEET_STUB, nodeName: "test-node" }));
@@ -497,6 +521,7 @@ describe("mcp brief mode", () => {
   test("read tools answer with one spoken sentence and the key numbers", async () => {
     const client = await connect(srv.base);
     expect(sentence(await call(client, "status", { brief: true }))).toContain("test-node runs Cyberdeck");
+    expect(sentence(await call(client, "deploy", { brief: true }))).toContain("1 machine up to date");
     const fleet = await call(client, "fleet_status", { brief: true });
     expect(sentence(fleet)).toContain("2 of 2 hosts online");
     expect((fleet.structuredContent as any).hostsOnline).toBe(2);

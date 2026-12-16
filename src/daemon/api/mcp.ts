@@ -25,7 +25,8 @@ import { runScan, isScanRunning } from "../indexer/scan";
 import { resolveService, serviceLogs, restartService, restartBudget, type ManifestHost, type ServiceTarget } from "../servicectl";
 import { matchRepo, repoDetail, type RepoDetail } from "../repodetail";
 import { registerNodeTools, resolveShellHost, runShell } from "./mcp-node";
-import { diskInfo, type DiskInfo } from "./dashboard";
+import { diskInfo, readDeployState, type DiskInfo } from "./dashboard";
+import { deploySentence, type DeployState, type FleetDeployRow } from "../../shared/deploy";
 import { disksSentence, ensureDiskSamples, fillingFast, nearlyFull, remoteDisks, sampleDisks, recordDisks, sizeWords, FILLING_DAYS, FULL_PERCENT, LOW_FREE_BYTES, REMOTE_DF, type HostDisks } from "../disks";
 import { applyCleanup, applySentence, planCleanup, planSentence, PLAN_TTL_MS, DEFAULT_IDLE_DAYS, type CleanupPlan, type CleanupResult } from "../cleanup";
 import { remoteSpace, spaceReport, spaceSentence, REMOTE_DU, SPACE_TTL_MS, type SpaceReport } from "../space";
@@ -188,6 +189,42 @@ export function buildMcpServer(db: Database, cfg: CyberdeckConfig, control: Cont
         `; ${plural(st.handoffOpen ?? 0, "handoff entry", "handoff entries")} open.` +
         (viaCyberdeck.length ? ` (${listOf(viaCyberdeck)} ${viaCyberdeck.length === 1 ? "is" : "are"} off the tailnet but answered Cyberdeck.)` : "");
       return spoken(sentence, { ...st, hosts }, brief, { hostsOnline: up.length, hostsTotal: hosts.length, offline: down, handoffOpen: st.handoffOpen ?? 0 });
+    }
+  );
+
+  server.tool(
+    "deploy",
+    "Fleet deploy state: what git commit each machine's daemon is actually running, which ones are behind origin, which have local commits never pushed (ahead), and which are stuck diverged (behind AND ahead — the auto-updater's ff-pull cannot resolve on its own and someone has to merge or reset by hand). A diverged node names how long it has been stuck. Pushes to main auto-deploy within the hour, so a stale `behind > 0` usually catches itself; a diverged node does not.",
+    { brief: BRIEF },
+    async ({ brief }) => {
+      const me = cfg.nodeName;
+      const rows: FleetDeployRow[] = [];
+      rows.push({ host: me, via: "self", deploy: await readDeployState() });
+      await Promise.all(peers().map(async (n) => {
+        try {
+          let res = await peerFetch(n, "/api/deploy", { signal: AbortSignal.timeout(n.probe_device ? 15_000 : 8_000) });
+          // Peers running an older daemon don't have /api/deploy yet; the same shape ships in /api/dashboard.
+          if (res.status === 404) {
+            res = await peerFetch(n, "/api/dashboard", { signal: AbortSignal.timeout(n.probe_device ? 15_000 : 8_000) });
+            if (!res.ok) { rows.push({ host: n.name, via: "cyberdeck", error: `HTTP ${res.status}` }); return; }
+            const body = (await res.json()) as { deploy?: DeployState };
+            if (!body.deploy) { rows.push({ host: n.name, via: "cyberdeck", error: "no deploy field" }); return; }
+            rows.push({ host: n.name, via: "cyberdeck", deploy: body.deploy });
+            return;
+          }
+          if (!res.ok) { rows.push({ host: n.name, via: "cyberdeck", error: `HTTP ${res.status}` }); return; }
+          rows.push({ host: n.name, via: "cyberdeck", deploy: (await res.json()) as DeployState });
+        } catch (err) {
+          rows.push({ host: n.name, via: "cyberdeck", error: err instanceof Error ? err.message : String(err) });
+        }
+      }));
+      // Keep self first (it is the machine Eric is on), peers alphabetically after it.
+      const sorted = [rows[0], ...rows.slice(1).sort((a, b) => a.host.localeCompare(b.host))];
+      const sentence = deploySentence(sorted);
+      const diverged = sorted.filter((r) => r.deploy && r.deploy.behind > 0 && r.deploy.ahead > 0).map((r) => r.host);
+      const behind = sorted.filter((r) => r.deploy && r.deploy.behind > 0 && r.deploy.ahead === 0).map((r) => r.host);
+      const unreachable = sorted.filter((r) => r.error || r.deploy?.error).map((r) => r.host);
+      return spoken(sentence, { rows: sorted }, brief, { hosts: sorted.length, diverged, behind, unreachable });
     }
   );
 
