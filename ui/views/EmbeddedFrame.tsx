@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { navigate } from "../lib/api";
 import { claimRouteTitle, routeHash, writeRoute } from "../lib/navigation";
 
 /** Only same-origin, root-relative SPA routes are carried by the generic bridge. */
 export function embeddedRoute(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 4096 || !value.startsWith("/") || value.startsWith("//") || /[\\\u0000-\u0020\u007f]/.test(value)) return null;
-  try { const url = new URL(value, "https://embedded.invalid"); return url.origin === "https://embedded.invalid" ? url.pathname + url.search + url.hash : null; } catch { return null; }
+  try {
+    const url = new URL(value, "https://embedded.invalid");
+    const route = url.pathname + url.search + url.hash;
+    // Dot segments can expose a leading double slash and encoding can grow
+    // the string. The normalized route must itself be a valid bridge input.
+    return url.origin === "https://embedded.invalid" && !route.startsWith("//") && route.length <= 4096 ? route : null;
+  } catch { return null; }
 }
 
 export function EmbeddedFrame({ app, params, visible }: {
@@ -30,12 +35,22 @@ export function EmbeddedFrame({ app, params, visible }: {
     const send = (force = false) => {
       const nextHash = routeHash("applications", current.current);
       if (location.hash !== nextHash || (!force && nextHash === expectedHash)) return;
-      expectedHash = nextHash;
+      // Only the resolved generic frame knows these are the complete fields.
+      // Built-in apps and Casework have their own nested parameters.
+      const canonical = new URLSearchParams({ app: app.id });
+      const node = current.current.get("node");
+      if (node && node !== "self") canonical.set("node", node);
       const requested = current.current.get("route");
+      if (requested !== null) canonical.set("route", embeddedRoute(requested) ?? requested);
+      if (routeHash("applications", canonical) !== nextHash) {
+        writeRoute("applications", canonical, "replace");
+        return;
+      }
+      expectedHash = nextHash;
       // A retained child may still be showing a previous deep link. Opening
       // its card restores the same registered entry as a fresh open.
       const route = embeddedRoute(requested ?? entryRoute);
-      invalid = requested !== null && route === null;
+      invalid = route === null;
       acknowledged = false;
       clearTimeout(timer);
       setProblem(invalid ? "Invalid embedded application route" : "");
@@ -75,16 +90,17 @@ export function EmbeddedFrame({ app, params, visible }: {
     window.addEventListener("message", receive);
     send();
     return () => { clearTimeout(timer); window.removeEventListener("message", receive); connect.current = () => {}; release(); };
-  }, [app.name, origin, entryRoute, visible]);
+  }, [app.id, app.name, origin, entryRoute, visible]);
   useEffect(() => { if (visible) connect.current(); }, [hash, visible]);
+  const node = params.get("node");
   return <section className="flex h-full flex-col" aria-label={app.name}>
     <div className="flex shrink-0 items-center gap-4 border-b border-zinc-800 px-4 py-2 text-sm">
-      <button data-tv-frame-back onClick={() => navigate("applications")} className="text-cyan-300">← Applications</button>
+      <a data-tv-frame-back href={routeHash("applications", node && node !== "self" ? { node } : {})} className="text-cyan-300">← Applications</a>
       <strong>{app.name}</strong><span className="flex-1" />
       <button onClick={() => { connect.current(true); frame.current?.contentWindow?.location.replace(app.url); }}>Reload</button>
     </div>
     {problem && <p role="alert" className="p-3 text-amber-300">{problem}</p>}
-    <iframe ref={frame} data-tv-autofocus onLoad={event => {
+    <iframe hidden={!!problem} ref={frame} data-tv-autofocus onLoad={event => {
       connect.current(true);
       const input = window as Window & { __cyberdeckInputBridge?: unknown; __cyberdeckTV?: { focusElement: (element: HTMLElement) => void } };
       if (visible && input.__cyberdeckInputBridge) input.__cyberdeckTV?.focusElement(event.currentTarget);

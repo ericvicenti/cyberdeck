@@ -253,7 +253,7 @@ test("opening the app card after a deep link restores its registered entry in th
   await page.goto(url("/detail?id=old"));
   await settled("/detail?id=old", "Detail");
   const documentId = await frame().evaluate(() => (window as any).identity);
-  await page.getByRole("button", {name: "← Applications"}).click();
+  await page.getByRole("link", {name: "← Applications"}).click();
   const length = await page.evaluate(() => history.length);
   await page.getByRole("link", {name: /Open Fixture/}).click();
   await settled(entry);
@@ -352,4 +352,42 @@ test("late pairing QR reads cannot reopen a dismissed dialog or change another v
     expect(new URL(page.url()).hash).toBe("#/applications?panel=connect");
     expect(await page.getByRole("img",{name:"Casework pairing QR"}).count()).toBe(0);
   } finally {release();}
+});
+
+test("generic app links retain the first node and route through list, history and reload", async () => {
+  const link = url('/detail?id=42') + '&node=peer&app=other&route=%2Fold&node=wrong&tab=unused';
+  const canonical = parent.url.href + '#/applications?app=fixture&node=peer&route=%2Fdetail%3Fid%3D42';
+  await page.goto(link);
+  await settled('/detail?id=42', 'Detail');
+  expect(page.url()).toBe(canonical);
+  await page.reload();
+  await settled('/detail?id=42', 'Detail');
+  const id = await frame().evaluate(() => (window as any).identity);
+  const count = await page.evaluate(() => history.length);
+  await page.locator('[data-tv-frame-back]:visible').click();
+  await page.waitForURL(parent.url.href + '#/applications?node=peer');
+  await page.goBack();
+  await settled('/detail?id=42', 'Detail');
+  expect(page.url()).toBe(canonical);
+  await page.goForward();
+  await page.waitForURL(parent.url.href + '#/applications?node=peer');
+  await page.getByRole('link', {name:/Fixture/}).click();
+  await settled('/library');
+  expect(page.url()).toBe(canonical.replace('%2Fdetail%3Fid%3D42', '%2Flibrary'));
+  expect(await page.evaluate(() => history.length)).toBe(count + 2);
+  expect(await frame().evaluate(() => (window as any).identity)).toBe(id);
+});
+
+test("invalid normalized app paths hide the old view until Back restores the same document", async () => {
+  await page.goto(url('/library'));
+  await settled('/library');
+  const id = await frame().evaluate(() => (window as any).identity);
+  for (const path of ['/folder/..//invalid', '/' + 'é'.repeat(800)]) {
+    await page.goto(url(path));
+    await page.waitForFunction(() => document.title === 'Invalid application route · Cyberdeck', undefined, {timeout:3000});
+    expect(await page.locator('iframe[title="Fixture"]').isVisible()).toBe(false);
+    await page.goBack();
+    await settled('/library');
+    expect(await frame().evaluate(() => (window as any).identity)).toBe(id);
+  }
 });

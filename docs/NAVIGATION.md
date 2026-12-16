@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-11. Open coverage is listed with each route owner.
+Updated 2026-12-16. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-11.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-16.md`.
 
 ## Source and rollout status
 
@@ -1839,3 +1839,18 @@ bun run build
 bun test tests/navigation-browser.test.ts -t 'Signed-out|Storage keeps|Storage applies|Primary root'
 bun test tests/storage-navigation.test.ts
 ```
+
+### Generic application links (December 16)
+
+Once the catalog identifies a generic frame, its URL keeps the first app,
+non-local node and nested route. The node carries the Applications list context.
+The app still opens at its registered origin. The Applications link preserves
+that node, including when opened in another tab. A child acknowledgement
+replaces the default route without adding history.
+
+The parent checks the encoded length and root-relative path after URL
+normalization. Invalid links and unanswered deep links hide the previous
+document while keeping it mounted. Back can restore the same session.
+Afterglow, Casework and built-in applications retain their own parameters.
+
+Run `bun run build` and `bun test tests/embedded-navigation.test.ts --timeout 90000`.
