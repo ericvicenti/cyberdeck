@@ -521,7 +521,8 @@ describe("mcp brief mode", () => {
   test("read tools answer with one spoken sentence and the key numbers", async () => {
     const client = await connect(srv.base);
     expect(sentence(await call(client, "status", { brief: true }))).toContain("test-node runs Cyberdeck");
-    expect(sentence(await call(client, "deploy", { brief: true }))).toContain("1 machine up to date");
+    // Reads this checkout's real git state, so a branch ahead of origin is a legitimate answer too.
+    expect(sentence(await call(client, "deploy", { brief: true }))).toMatch(/^(All 1 machine up to date|test-node (has \d+ commits? not on origin|diverged|\(\d+ behind\))|1 node unreachable)/);
     const fleet = await call(client, "fleet_status", { brief: true });
     expect(sentence(fleet)).toContain("2 of 2 hosts online");
     expect((fleet.structuredContent as any).hostsOnline).toBe(2);

@@ -588,6 +588,12 @@ describe("configured node", () => {
     } finally { definition.systemPrompt = before; }
   });
 
+  test("the persona sends deploy questions to the deploy tool", () => {
+    const text = fleetPrompt("Cyberdeck");
+    expect(text).toContain("call deploy");
+    expect(text).toMatch(/diverged machine needs someone to merge or reset/);
+  });
+
   test("samePrompt sees through the agents server's prompt blocks", () => {
     const blocks = { type: "seed-prompt-blocks", blocks: [{ block: { type: "Paragraph", id: "x", text: "Call cyberdeckfleetstatus, then  note." } }] };
     expect(promptText(blocks)).toBe("Call cyberdeckfleetstatus, then  note.");
