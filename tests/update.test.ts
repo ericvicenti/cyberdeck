@@ -1,10 +1,10 @@
 // Self-update endpoint + fleet convergence plumbing.
 import { test, expect, beforeAll, afterAll } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { startTestServer, testConfig, type TestServer } from "./helpers";
-import { currentCommit, getLastUpdateAttempt, resetLastUpdateAttempt, setUpdatePersistPath } from "../src/daemon/updater";
+import { clearOverlay, currentCommit, getLastUpdateAttempt, resetLastUpdateAttempt, setUpdatePersistPath } from "../src/daemon/updater";
 
 let srv: TestServer;
 beforeAll(() => {
@@ -193,3 +193,35 @@ test("update endpoint on an up-to-date autoUpdate node is a safe no-op", async (
     enabled.stop();
   }
 }, 30000);
+
+test("clearOverlay drops local files identical to origin/main so the ff-pull goes through, and keeps real edits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cd-overlay-"));
+  const git = (cwd: string, ...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", "-c", "init.defaultBranch=main", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    return r.stdout.toString();
+  };
+  try {
+    const up = join(dir, "up"), down = join(dir, "down");
+    mkdirSync(up); git(up, "init", "-q");
+    mkdirSync(join(up, "ui")); writeFileSync(join(up, "ui", "App.tsx"), "v1\n"); writeFileSync(join(up, "keep.ts"), "a\n");
+    git(up, "add", "-A"); git(up, "commit", "-q", "-m", "one");
+    git(dir, "clone", "-q", up, "down");
+    // Upstream moves on: App.tsx changes, a new file appears.
+    writeFileSync(join(up, "ui", "App.tsx"), "v2\n"); writeFileSync(join(up, "ui", "new.ts"), "n\n");
+    git(up, "add", "-A"); git(up, "commit", "-q", "-m", "two");
+    // Another routine overlays the new files into the deploy checkout.
+    writeFileSync(join(down, "ui", "App.tsx"), "v2\n"); writeFileSync(join(down, "ui", "new.ts"), "n\n");
+    git(down, "fetch", "-q", "origin");
+    return (async () => {
+      expect((await clearOverlay(down)).sort()).toEqual(["ui/App.tsx", "ui/new.ts"]);
+      git(down, "pull", "-q", "--ff-only", "origin", "main");
+      expect(readFileSync(join(down, "ui", "App.tsx"), "utf8")).toBe("v2\n");
+      // A genuine local edit is not an overlay: it stays and still blocks the next pull.
+      writeFileSync(join(down, "keep.ts"), "mine\n"); writeFileSync(join(down, "scratch.txt"), "x\n");
+      expect(await clearOverlay(down)).toEqual([]);
+      expect(readFileSync(join(down, "keep.ts"), "utf8")).toBe("mine\n");
+      expect(existsSync(join(down, "scratch.txt"))).toBe(true);
+    })().finally(() => rmSync(dir, { recursive: true, force: true }));
+  } catch (e) { rmSync(dir, { recursive: true, force: true }); throw e; }
+});

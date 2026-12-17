@@ -104,6 +104,37 @@ export async function checkForUpdate(): Promise<{ commit: string; behind: number
 let updating = false;
 export const isUpdating = () => updating;
 
+/**
+ * Local edits in the deploy checkout that `origin/main` already contains, byte for byte, are an
+ * overlay, not work: another routine copies freshly committed UI files into `~/.cyberdeck/src` to
+ * preview them, and every later `git pull --ff-only` refused ("local changes would be overwritten"),
+ * which froze the whole fleet's auto-update for ten days (2026-12-07..17). Drop exactly those
+ * files (modified ones are checked out, untracked ones removed; the pull brings both back
+ * identical) and leave anything that differs from origin alone, so a real local edit still stops
+ * the pull. Returns the paths it cleared. Expects `origin/main` to be freshly fetched.
+ */
+export async function clearOverlay(cwd = SRC_ROOT, ref = "origin/main"): Promise<string[]> {
+  // Not `run`: it trims, and the first porcelain entry starts with a meaningful space (" M").
+  const st = Bun.spawnSync(["git", "status", "--porcelain", "-z", "--untracked-files=all"], { cwd, stdout: "pipe", stderr: "pipe" });
+  if (st.exitCode !== 0) return [];
+  const cleared: string[] = [];
+  for (const entry of st.stdout.toString().split("\0")) {
+    const code = entry.slice(0, 2);
+    const path = entry.slice(3);
+    if (!path || (code !== " M" && code !== "??")) continue;
+    const theirs = Bun.spawnSync(["git", "show", `${ref}:${path}`], { cwd, stdout: "pipe", stderr: "pipe" });
+    if (theirs.exitCode !== 0) continue;
+    const file = Bun.file(join(cwd, path));
+    if (!(await file.exists())) continue;
+    const mine = new Uint8Array(await file.arrayBuffer());
+    if (!Buffer.from(mine).equals(Buffer.from(theirs.stdout))) continue;
+    if (code === " M") { if ((await run(["git", "checkout", "--", path], cwd)).code !== 0) continue; }
+    else unlinkSync(join(cwd, path));
+    cleared.push(path);
+  }
+  return cleared;
+}
+
 /** Pull + rebuild; on success schedules process exit so the supervisor
  *  restarts us on the new code. Returns before the exit happens. */
 export async function applyUpdate(): Promise<{ ok: boolean; detail: string }> {
@@ -114,6 +145,9 @@ export async function applyUpdate(): Promise<{ ok: boolean; detail: string }> {
     // `bun install` rewrites bun.lock in place on some bun versions, and a dirty lockfile makes
     // `git pull` refuse; the lockfile is regenerated right after the pull anyway.
     await run(["git", "checkout", "--", "bun.lock"]);
+    await run(["git", "fetch", "--quiet", "origin", "main"]);
+    const cleared = await clearOverlay();
+    if (cleared.length) console.log(`update: dropped ${cleared.length} local file(s) identical to origin/main: ${cleared.slice(0, 5).join(", ")}${cleared.length > 5 ? ", ..." : ""}`);
     const pull = await run(["git", "pull", "--ff-only", "--quiet", "origin", "main"]);
     if (pull.code !== 0) throw new Error(`git pull failed: ${pull.err.slice(0, 300)}`);
     // The service's PATH (launchd/systemd) may not include bun; we ARE bun. Package scripts that call

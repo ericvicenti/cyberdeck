@@ -66,6 +66,16 @@ describe("deploySentence", () => {
     expect(deploySentence(rows, NOW)).toBe("clipper (2 behind), enuc (1 behind) behind origin; 1 other up to date.");
   });
 
+  test("a behind node whose auto-update failed today says so; an old failure does not", () => {
+    const failed = (at: number) => ({ at, ok: false, detail: "git pull failed: local changes would be overwritten" });
+    const rows: FleetDeployRow[] = [
+      ok("yacht"),
+      { host: "clipper", via: "cyberdeck", deploy: state({ behind: 13, lastAttempt: failed(NOW - 30 * 60_000) }) },
+      { host: "enuc", via: "cyberdeck", deploy: state({ behind: 13, lastAttempt: failed(NOW - 3 * DAY) }) },
+    ];
+    expect(deploySentence(rows, NOW)).toBe("clipper (13 behind, auto-update failing), enuc (13 behind) behind origin; 1 other up to date.");
+  });
+
   test("restart pending: 'ready to deploy on restart'", () => {
     const rows: FleetDeployRow[] = [{
       host: "clipper", via: "cyberdeck",

@@ -74,7 +74,10 @@ export function deploySentence(rows: FleetDeployRow[], now: number = Date.now())
   }
   for (const b of ahead) parts.push(`${b.host} has ${plural(b.d.ahead, "commit")} not on origin`);
   if (behind.length) {
-    const labels = behind.map((b) => `${b.host} (${b.d.behind} behind)`);
+    // A behind node usually catches up within the hour; one whose last auto-update failed in the
+    // last day will not (the 12-07..17 overlay freeze read as a quiet "13 behind" everywhere).
+    const failing = (d: DeployState) => !!d.lastAttempt && !d.lastAttempt.ok && now - d.lastAttempt.at < 24 * 3_600_000;
+    const labels = behind.map((b) => `${b.host} (${b.d.behind} behind${failing(b.d) ? ", auto-update failing" : ""})`);
     parts.push(`${listOf(labels)} behind origin`);
   }
   if (pending.length) parts.push(`${listOf(pending)} ready to deploy on restart`);
