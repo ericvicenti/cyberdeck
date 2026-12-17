@@ -56,6 +56,7 @@ type Shelf = {
   tracks: SpotifyTrack[];
   cards: Card[];
   next?: string | null;
+  loadedPages?: ReadonlySet<string>;
   kind: string;
   entity?: Card;
   snapshot?: string;
@@ -144,13 +145,11 @@ export function Spotify({
   }
   const parsed = spotifyLocation(params);
   const currentLocation = parsed.location;
-  const routeKey = spotifyRouteParams(params, {...currentLocation, dialog:undefined, trackId:undefined, playlistPage:undefined, sections:[], listPage:1}).toString();
+  const shelfKey = (page: number) => JSON.stringify([account, spotifyRouteParams(params, {
+    ...currentLocation, page, dialog: undefined, trackId: undefined, playlistPage: undefined, sections: [], listPage: 1,
+  }).toString()]);
+  const routeKey = shelfKey(currentLocation.page);
   const fullHash = musicHash(params);
-  const canonicalHash = musicHash(parsed.canonical);
-  useEffect(() => {
-    if (visible && location.hash === fullHash && fullHash !== canonicalHash)
-      writeRoute(MUSIC_VIEW, musicParams(parsed.canonical), "replace");
-  }, [visible, fullHash, canonicalHash]);
   const activeRouteFailure = routeFailure?.key === routeKey ? routeFailure : null;
   const failRoute = (e: unknown) => {
     const status = (e as { status?: number })?.status;
@@ -406,7 +405,7 @@ export function Spotify({
       }
     };
     const fullscreen = () => {
-      if (!document.fullscreenElement && immersive) closeImmersive();
+      if (visible && location.hash === fullHash && !document.fullscreenElement && immersive) closeImmersive();
     };
     document.addEventListener("keydown", escape);
     document.addEventListener("fullscreenchange", fullscreen);
@@ -822,7 +821,10 @@ export function Spotify({
   const loadMore = async (current: Shelf): Promise<Shelf> => {
     if (!current.next) return current;
     const version = viewGeneration.current;
-    const data = await readApi<any>(spotifyPagePath(current.next));
+    const path = spotifyPagePath(current.next);
+    if (current.loadedPages?.has(path)) throw new Error("Invalid music continuation");
+    const loadedPages = new Set(current.loadedPages).add(path);
+    const data = await readApi<any>(path);
     if (version !== viewGeneration.current) return current;
     if (current.kind === "search") {
       const url = new URL(current.next);
@@ -837,7 +839,7 @@ export function Spotify({
         })),
       );
       return {
-        ...current,
+        ...current, loadedPages,
         tracks: [
           ...current.tracks,
           ...(data.tracks?.items || []).filter(playable),
@@ -870,27 +872,15 @@ export function Spotify({
             ? page.items.map((a: SpotifyArtist) => ({ ...a, kind: "artist" }))
             : [];
     return {
-      ...current,
+      ...current, loadedPages,
       tracks: [...current.tracks, ...additions],
       cards: [...current.cards, ...cards],
       next: page.next,
     };
   };
-  const more = async () => {
-    const version = viewGeneration.current;
-    const next = await loadMore(shelf);
-    if (version !== viewGeneration.current) return;
-    setShelf(next);
-    navigateMusic({
-      shelf: currentLocation.shelf,
-      id: currentLocation.id,
-      query: currentLocation.query,
-      page: currentLocation.page + 1,
-      immersive,
-    });
-  };
+  const more = () => navigateMusic({ ...currentLocation, page: currentLocation.page + 1 });
   useEffect(() => {
-    if (!visible || location.hash !== canonicalHash) return;
+    if (!visible || location.hash !== fullHash) return;
     const requested = parsed.location;
     immersiveClosing.current = false;
     setQuery(requested.query);
@@ -902,7 +892,13 @@ export function Spotify({
     const generation = ++routeGeneration.current;
     const restore = async () => {
       let next: Shelf | undefined;
-      if (requested.shelf === "home") {
+      // Only extend a resolved result from the same account, node and filters.
+      // A fresh link or a jump to another page follows the API from page one.
+      let first = 1;
+      if (requested.page > 1 && resolvedRouteKey === shelfKey(requested.page - 1)) {
+        next = shelf;
+        first = requested.page - 1;
+      } else if (requested.shelf === "home") {
         viewGeneration.current++;
         setLoading(false);
         setShelf(emptyShelf);
@@ -924,7 +920,7 @@ export function Spotify({
         next = await collection(requested.shelf, true);
       }
       if (!next || generation !== routeGeneration.current) return;
-      for (let page = 1; page < requested.page; page++) {
+      for (let page = first; page < requested.page; page++) {
         if (!next.next) {
           setRouteFailure({ key: routeKey, title: "Music page not found", message: "The requested page is not available in this music view." });
           return;
@@ -942,11 +938,11 @@ export function Spotify({
     return () => { routeGeneration.current++; viewGeneration.current++; };
   }, [visible, connected, account, routeKey, routeRetry]);
   useRouteTitle(
-    visible && (connected || !!sectionName || currentLocation.listPage > 1) && !currentLocation.dialog && !currentLocation.recording && location.hash === musicHash(params)
+    visible && (connected || !!sectionName || currentLocation.listPage > 1) && !currentLocation.dialog && !currentLocation.recording && location.hash === fullHash
       ? !connected ? `${sectionName || "Playlist list"}${currentLocation.sections.includes("archive") || currentLocation.listPage > 1 ? " · Spotify connection required" : ""} · Music · Afterglow`
         : activeRouteFailure ? `${activeRouteFailure.title} · Music · Afterglow`
         : resolvedRouteKey !== routeKey ? "Loading music… · Afterglow"
-        : [listReady === listOwner && listFailure, sectionName, currentLocation.listPage > 1 && `Playlists · Page ${currentLocation.listPage}`, shelf.kind !== "home" && shelf.title, "Music", "Afterglow"].filter(Boolean).join(" · ")
+        : [listReady === listOwner && listFailure, sectionName, currentLocation.listPage > 1 && `Playlists · Page ${currentLocation.listPage}`, shelf.kind !== "home" && shelf.title, currentLocation.page > 1 && `Page ${currentLocation.page}`, "Music", "Afterglow"].filter(Boolean).join(" · ")
       : undefined,
   );
   const toggleSave = async (uri: string) => {
@@ -1699,8 +1695,8 @@ export function Spotify({
                       {shelf.next && (
                         <button
                           className="music-button"
-                          disabled={busy}
-                          onClick={() => void run(more)}
+                          disabled={busy || resolvedRouteKey !== routeKey}
+                          onClick={more}
                         >
                           Load more
                         </button>

@@ -416,3 +416,74 @@ test("the signed-out Afterglow recovery copies the full portal route without the
   expect(await page.evaluate(()=>(window as any).copied)).toBe("https://probe.vicenti.net/deck/"+new URL(link).hash);
   expect(page.url()).toBe(link);
 });
+
+test("Afterglow keeps only the selected tab's state and one node across history and fresh tabs", async () => {
+  const films = parent.url.href + "#/applications?app=afterglow&node=peer&route=series";
+  await page.goto(films + "&app=other&node=self&route=discover&tab=films&q=wrong&section=connection&unused=1");
+  await page.waitForFunction(() => document.title === "Series · Afterglow · Cyberdeck");
+  expect(page.url()).toBe(films);
+  const live = page.frames().find(f => f.url().startsWith(child.url.href))!;
+  await live.evaluate(() => document.body.dataset.player = "retained");
+  const length = await page.evaluate(() => history.length);
+  const list = "#/applications?node=peer";
+  expect(await page.locator("a[data-tv-frame-back]:visible").getAttribute("href")).toBe(list);
+  const music = parent.url.href + "#/applications?app=afterglow&node=peer&section=archive&section=connection&tab=music";
+  await page.evaluate(() => {
+    location.hash = "#/applications?app=afterglow&app=other&tab=music&tab=films&node=peer&node=self&route=series&section=connection&section=archive&section=connection&unused=1";
+  });
+  await page.getByRole("button", { name: "Connect Spotify", exact: true }).waitFor();
+  expect(page.url()).toBe(music);
+  expect(await page.title()).toContain("Music archive · Connection details");
+  expect(await page.locator("a[data-tv-frame-back]:visible").getAttribute("href")).toBe(list);
+  await page.goBack();
+  await page.waitForFunction(() => document.title === "Series · Afterglow · Cyberdeck");
+  expect(page.url()).toBe(films);
+  expect(await live.locator("body").getAttribute("data-player")).toBe("retained");
+  await page.goForward();
+  await page.getByRole("button", { name: "Connect Spotify", exact: true }).waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  expect(page.url()).toBe(music);
+  await page.reload();
+  await page.getByRole("button", { name: "Connect Spotify", exact: true }).waitFor();
+  expect(page.url()).toBe(music);
+  expect(await page.locator("iframe[title=Afterglow]").count()).toBe(0);
+  const fresh = await browser.newPage();
+  try {
+    await fresh.goto(films);
+    await fresh.waitForFunction(() => document.title === "Series · Afterglow · Cyberdeck");
+    expect(fresh.url()).toBe(films);
+    await fresh.getByTestId("afterglow-tab-music").click();
+    await fresh.getByRole("button", { name: "Connect Spotify", exact: true }).waitFor();
+    expect(fresh.url()).toBe(parent.url.href + "#/applications?app=afterglow&node=peer&tab=music");
+    await fresh.getByRole("link", { name: "Films & series", exact: true }).click();
+    await fresh.waitForFunction(() => document.title === "Discover · Afterglow · Cyberdeck");
+    expect(fresh.url()).toBe(parent.url.href + "#/applications?app=afterglow&node=peer&route=discover");
+    const before = await fresh.evaluate(() => history.length);
+    await fresh.getByRole("link", { name: "Films & series", exact: true }).click();
+    expect(await fresh.evaluate(() => history.length)).toBe(before);
+  } finally { await fresh.close(); }
+});
+
+test("Afterglow hides an unconfirmed previous view and restores the same player on Back", async () => {
+  await page.goto(outerUrl("series"));
+  await page.waitForFunction(() => document.title.startsWith("Series"));
+  const live = page.frames().find(f => f.url().startsWith(child.url.href))!;
+  await live.evaluate(() => { (window as any).holdParentRoute = true; document.body.dataset.player = "retained"; });
+  const length = await page.evaluate(() => history.length);
+  await page.evaluate(url => location.hash = new URL(url).hash, outerUrl(nestedRoute) + "&node=self");
+  await live.waitForFunction(value => (window as any).pendingParentRoute === value, nestedRoute);
+  expect(await page.getByTestId("afterglow-frame").isVisible()).toBe(false);
+  expect(page.url()).toBe(outerUrl(nestedRoute));
+  await page.getByRole("button", { name: "Retry connection" }).waitFor();
+  expect(await page.title()).toBe("View unavailable · Afterglow · Cyberdeck");
+  expect(await page.getByTestId("afterglow-frame").isVisible()).toBe(false);
+  await live.evaluate(() => { (window as any).holdParentRoute = false; });
+  await page.goBack();
+  await afterglow().getByRole("heading", { name: "Series", exact: true }).waitFor();
+  await page.waitForFunction(() => document.title.startsWith("Series"));
+  expect(await live.locator("body").getAttribute("data-player")).toBe("retained");
+  await page.goForward();
+  await afterglow().getByRole("heading", { name: "Example Show · Season 2 · Episode 2" }).waitFor();
+  expect(page.url()).toBe(outerUrl(nestedRoute));
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+});

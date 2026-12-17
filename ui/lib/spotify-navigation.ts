@@ -1,4 +1,4 @@
-import { routeHash } from "./navigation";
+import { routeHash } from "./route-hash";
 
 /** The listening room is Afterglow's music half: `#/applications?app=afterglow&tab=music…`. There is no
  *  standalone Spotify view; `#/spotify` links are rewritten to this by the router. */
@@ -58,50 +58,42 @@ export function spotifyLocation(params: URLSearchParams): {
   location: SpotifyLocation;
   canonical: URLSearchParams;
 } {
-  const canonical = new URLSearchParams(params);
-  const rawShelf = canonical.get("shelf") || "home";
+  const canonical = musicParams();
+  const node = params.get("node");
+  if (node && node !== "self") canonical.set("node", node);
+  const rawShelf = params.get("shelf") || "home";
   const shelf = [...SPOTIFY_COLLECTIONS, ...SPOTIFY_ENTITIES].includes(
     rawShelf as SpotifyShelf,
   )
     ? (rawShelf as SpotifyShelf)
     : "home";
   const entity = SPOTIFY_ENTITIES.includes(shelf as (typeof SPOTIFY_ENTITIES)[number]);
-  const id = entity ? (canonical.get("id") || "").trim() : "";
-  const query = shelf === "search" ? (canonical.get("q") || "").trim() : "";
-  const rawPage = Number(canonical.get("page") || "1");
-  const page = Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 20 ? rawPage : 1;
-  const immersive = canonical.get("immersive") === "1";
+  const id = entity ? (params.get("id") || "").trim() : "";
+  const query = shelf === "search" ? (params.get("q") || "").trim() : "";
+  const rawPage = Number(params.get("page") || "1");
+  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+  const immersive = params.get("immersive") === "1";
   const resolvedShelf: SpotifyShelf = (entity && !id) || (shelf === "search" && !query) ? "home" : shelf;
-  const radio = resolvedShelf === "search" && canonical.get("radio") === "1";
+  const radio = resolvedShelf === "search" && params.get("radio") === "1";
 
-  const rawListPage = Number(canonical.get("list-page") || "1");
+  const rawListPage = Number(params.get("list-page") || "1");
   const listPage = Number.isSafeInteger(rawListPage) && rawListPage > 1 ? rawListPage : 1;
-  canonical.delete("list-page");
   if (listPage > 1) canonical.set("list-page", String(listPage));
-  const sections = (["archive","connection"] as const).filter(section => canonical.getAll("section").includes(section));
-  canonical.delete("section");
+  const sections = (["archive","connection"] as const).filter(section => params.getAll("section").includes(section));
   for (const section of sections) canonical.append("section",section);
-  const rawDialog = canonical.get("dialog");
-  const track = canonical.get("track") || "";
+  const rawDialog = params.get("dialog");
+  const track = params.get("track") || "";
   const dialog = rawDialog === "new" || (rawDialog === "rename" && resolvedShelf === "playlist") ||
     (rawDialog === "add" && /^[A-Za-z0-9]{1,64}$/.test(track)) ? rawDialog : undefined;
   const trackId = dialog === "add" ? track : undefined;
-  const choicePage = Number(canonical.get("playlist-page") || "1");
+  const choicePage = Number(params.get("playlist-page") || "1");
   const playlistPage = dialog === "add" && Number.isSafeInteger(choicePage) && choicePage > 1 && Number.isSafeInteger((choicePage - 1) * 50) ? choicePage : undefined;
-  for (const key of ["dialog","track","playlist-page"]) canonical.delete(key);
   if (dialog) canonical.set("dialog", dialog);
   if (trackId) canonical.set("track", trackId);
   if (playlistPage) canonical.set("playlist-page", String(playlistPage));
-  const rawRecording = (canonical.get("recording") || "").trim();
+  const rawRecording = (params.get("recording") || "").trim();
   const recording = !dialog && resolvedShelf === "history" && rawRecording.length <= 512 && !/[\u0000-\u001f]/.test(rawRecording) ? rawRecording : "";
-  canonical.delete("recording");
   if (recording) canonical.set("recording", recording);
-  canonical.delete("shelf");
-  canonical.delete("id");
-  canonical.delete("q");
-  canonical.delete("page");
-  canonical.delete("immersive");
-  canonical.delete("radio");
   if (resolvedShelf !== "home") canonical.set("shelf", resolvedShelf);
   if (id && resolvedShelf === shelf) canonical.set("id", id);
   if (query && resolvedShelf === "search") canonical.set("q", query);

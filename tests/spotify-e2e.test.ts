@@ -1303,3 +1303,80 @@ test("music sections and the expanded playlist list reopen together after sign-i
     expect(requests.filter(row=>row.method!=="GET")).toEqual([]);expect(errors).toEqual([]);
   }finally{await page.close();}
 },90000);
+
+test("Music pagination keeps Radio, the node and the same player through page 21 and history", async () => {
+  const { page, errors } = await setup();
+  try {
+    const requests = await mockSpotify(page);
+    const searches: string[] = [];
+    await page.route("https://api.spotify.com/v1/search?**", route => {
+      const query = new URL(route.request().url()).searchParams;
+      searches.push(query.get("type")!);
+      const n = Number(query.get("offset")) / 10 + 1;
+      const item = { id: "mix" + n, name: "Mix " + n, images: [], uri: "spotify:playlist:mix" + n };
+      return route.fulfill({ json: { playlists: { items: [item], next: n < 21 ? "more" : null } } });
+    });
+    const address = (n: number) => "#/applications?app=afterglow&node=peer" +
+      (n > 1 ? "&page=" + n : "") + "&q=A+%26+B&radio=1&shelf=search&tab=music";
+    await login(page, { route: address(1) });
+    const mix = (n: number) => page.getByText("Mix " + n, { exact: true });
+    await mix(1).waitFor();
+    await page.getByTestId("spotify-app").evaluate(el => el.dataset.player = "original");
+    const before = await page.evaluate(() => history.length);
+    const count = searches.length;
+    const more = page.getByRole("button", { name: "Load more", exact: true });
+    await more.click();
+    await mix(2).waitFor();
+    expect(new URL(page.url()).hash).toBe(address(2));
+    expect(searches.length).toBe(count + 1);
+    await page.waitForFunction(() => document.title === "Radio mixes · Page 2 · Music · Afterglow · Cyberdeck");
+    await page.goBack();
+    await page.waitForFunction(() => document.title === "Radio mixes · Music · Afterglow · Cyberdeck");
+    expect(await mix(2).count()).toBe(0);
+    await page.goForward();
+    await mix(2).waitFor();
+    expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    await page.evaluate(hash => location.hash = hash, address(20));
+    await mix(20).waitFor();
+    await more.click();
+    await mix(21).waitFor();
+    expect(new URL(page.url()).hash).toBe(address(21));
+    expect(await page.getByTestId("spotify-app").getAttribute("data-player")).toBe("original");
+    await page.reload();
+    await mix(21).waitFor();
+    expect(await more.count()).toBe(0);
+    expect(await page.title()).toBe("Radio mixes · Page 21 · Music · Afterglow · Cyberdeck");
+    expect(searches.every(type => type === "playlist")).toBe(true);
+    expect(requests.filter(r => r.method !== "GET")).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 60000);
+
+test("Music rejects a repeated page and ignores fullscreen exit after a route change", async () => {
+  const { page, errors } = await setup();
+  try {
+    await mockSpotify(page);
+    const link = "#/applications?app=afterglow&immersive=1&node=peer&shelf=liked&tab=music";
+    const next = "https://api.spotify.com/v1/me/tracks?offset=50";
+    let repeats = 0;
+    await page.route("https://api.spotify.com/v1/me/tracks?**", route => {
+      if (route.request().url() === next) repeats++;
+      return route.fulfill({ json: { items: [{ track }], next } });
+    });
+    await login(page, { route: link });
+    await page.locator(".music-immersive").waitFor();
+    const destination = "#/applications?app=afterglow&node=peer&page=3&shelf=liked&tab=music";
+    await page.evaluate(hash => {
+      location.hash = hash;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    }, destination);
+    expect(new URL(page.url()).hash).toBe(destination);
+    await page.getByRole("alert").filter({ hasText: "Invalid music continuation" }).waitFor();
+    expect(repeats).toBe(1);
+    expect(await page.title()).toBe("Music unavailable · Music · Afterglow · Cyberdeck");
+    await page.goBack();
+    await page.locator(".music-immersive").waitFor();
+    expect(new URL(page.url()).hash).toBe(link);
+    expect(errors).toEqual([]);
+  } finally { await page.close(); }
+}, 45000);

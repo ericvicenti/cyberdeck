@@ -1,7 +1,11 @@
+import { routeHash } from "./route-hash";
+import { isMusicRoute, spotifyLocation, MUSIC_APP } from "./spotify-navigation";
 import { diskParams, readDiskSelection } from "./disk-navigation";
 import { originalControls } from "./original-pdf";
 import { useEffect } from "react";
 import { editorMedia } from "./editor-file";
+
+export { routeHash };
 
 /** The fragment is the view's source of truth, including which paired node a machine-bound
  * view uses (`node`). Missing node means the serving machine, never a preference from another
@@ -61,6 +65,16 @@ export function readRoute(hash = location.hash): Route {
     params.delete("service");
   }
   if (view === "services" && !params.get("svc")) params.delete("type");
+  // Resolve the tab before a retained player reads the link. A film route
+  // belongs to the iframe, while Music has its own repeatable disclosures.
+  if (isMusicRoute(view, params)) return { view, params: spotifyLocation(params).canonical };
+  if (view === "applications" && params.get("app") === MUSIC_APP) {
+    const films = new URLSearchParams({ app: MUSIC_APP });
+    const node = params.get("node"), route = params.get("route");
+    if (node && node !== "self") films.set("node", node);
+    if (route) films.set("route", route);
+    return { view, params: films };
+  }
   if (view === "applications" && !params.get("app")) {
     for (const key of new Set(params.keys())) {
       const value = params.get(key);
@@ -200,12 +214,6 @@ function canonicalizeFileParams(params: URLSearchParams) {
   else params.delete("permissions");
   if (!params.has("info") && !params.has("permissions") && (create === "file" || create === "folder")) params.set("create", create);
   else params.delete("create");
-}
-
-export function routeHash(view: string, params: URLSearchParams | Record<string, string> = {}): string {
-  const q = new URLSearchParams(params);
-  q.sort();
-  return `#/${view}${q.size ? `?${q}` : ""}`;
 }
 
 export function serviceHash(row: { host: string; service: string; type: string }) {

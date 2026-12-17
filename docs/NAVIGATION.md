@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-16. Open coverage is listed with each route owner.
+Updated 2026-12-17. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-16.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-17.md`.
 
 ## Source and rollout status
 
@@ -1854,3 +1854,31 @@ document while keeping it mounted. Back can restore the same session.
 Afterglow, Casework and built-in applications retain their own parameters.
 
 Run `bun run build` and `bun test tests/embedded-navigation.test.ts --timeout 90000`.
+
+### Afterglow tabs and Music pages (December 17)
+
+A Films & series link keeps one app, the optional Applications list node and
+the child route. The tab opens Discover. A Music link keeps the first selected
+node and Music filters, including the distinct archive and connection sections.
+The router drops fields from the other tab before either player reads them.
+The local node alias is implicit. Switching tabs keeps the existing players.
+
+While a retained Afterglow frame catches up to a different route, its previous
+view stays hidden. A matching response from the registered origin and frame
+reveals the same document. An unanswered link still offers Retry and a
+standalone link. Cyberdeck remains the sole owner of browser history.
+
+In Music, Load more keeps Radio and the query. Page 21 and later reopen by
+following the service's continuations from the first page. Advancing a single
+page reuses results from the same account, node and shelf filters. A repeated
+continuation or a missing page keeps the requested address and offers retry.
+The document title includes the page. A delayed fullscreen exit cannot take
+over a new selection.
+
+Repeat from a built checkout. The player check uses an Afterglow public assets
+directory, loopback APIs and generated audio.
+
+```sh
+bun test tests/afterglow-navigation.test.ts tests/spotify-e2e.test.ts tests/spotify.test.ts --timeout 90000
+AFTERGLOW_PUBLIC=/path/to/afterglow/public bun scripts/check-afterglow-watch-links.ts
+```

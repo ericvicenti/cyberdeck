@@ -10,7 +10,7 @@ export function AfterglowTabs({ tab, films = true }: { tab: "films" | "music"; f
   );
   return (
     <span className="flex items-center gap-1 text-[12px]" data-testid="afterglow-tabs">
-      {films && link(tab === "films", routeHash("applications", { app: "afterglow", ...(node ? { node } : {}) }), "Films & series", "afterglow-tab-films")}
+      {films && link(tab === "films", routeHash("applications", { app: "afterglow", route: DEFAULT_ROUTE, ...(node ? { node } : {}) }), "Films & series", "afterglow-tab-films")}
       {link(tab === "music", musicHash(node ? { node } : {}), "Music", "afterglow-tab-music")}
     </span>
   );
@@ -65,6 +65,9 @@ export function AfterglowFrame({
   currentParams.current = params;
 
   const route = cleanRoute(params.get("route")) || DEFAULT_ROUTE;
+  // The initial src already names this view. Later parent selections must
+  // not expose the previous film while the child is still catching up.
+  const [confirmedRoute, setConfirmedRoute] = useState(route);
   const target = new URL(url);
   const origin = target.origin;
 
@@ -135,6 +138,7 @@ export function AfterglowFrame({
 
       const activeRoute = cleanRoute(currentParams.current.get("route")) || DEFAULT_ROUTE;
       if ((data.type === "afterglow:title" || data.type === "afterglow:navigation") && incoming === activeRoute) {
+        setConfirmedRoute(incoming);
         const childTitle = cleanTitle(data.title);
         if (childTitle) {
           releaseTitle();
@@ -213,7 +217,9 @@ export function AfterglowFrame({
         <a className="inline-flex min-h-11 items-center underline" href={standalone.href} target="_blank" rel="noopener noreferrer">Open Afterglow separately</a>
         <button className="min-h-11 underline" onClick={retryConnection}>Retry connection</button>
       </div>}
+      {visible && !unavailable && confirmedRoute !== route && <p role="status" className="p-4">Opening Afterglow…</p>}
       <iframe
+        hidden={unavailable || confirmedRoute !== route}
         key={retry?.attempt || 0}
         ref={frame}
         data-testid="afterglow-frame"
