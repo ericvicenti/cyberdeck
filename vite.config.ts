@@ -7,6 +7,10 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+// Not here: on iris (Ubuntu) vite runs under the system Node 18, which lacks it.
+const here = dirname(fileURLToPath(import.meta.url));
 
 // Keep the renderer, worker, fonts and image decoders at the same pinned version.
 // Versioned assets are additive on fleet installs so open tabs retain their build.
@@ -21,17 +25,18 @@ const pdfAssets = ["cmaps", "standard_fonts", "wasm", "iccs"].flatMap(group =>
 
 // The npm package omits Mozilla's complete viewer. Keep this release-matched
 // subset local so a private PDF never needs a third-party viewer or asset host.
-const archive = join(import.meta.dirname, "ui/vendor/pdf-viewer", `web-${pdfVersion}.tar.gz`);
+const archive = join(here, "ui/vendor/pdf-viewer", `web-${pdfVersion}.tar.gz`);
 const archiveDigest = createHash("sha256").update(readFileSync(archive)).digest("hex");
 if (archiveDigest !== "2b3d62849c1f9356f5adcd1f1f6401afd45e3fc5fdcb9604c1545194833d62f8") throw new Error("Unrecognized PDF viewer archive");
-const bootstrap = readFileSync(join(import.meta.dirname, "ui/vendor/pdf-viewer/boot.mjs"));
+const bootstrap = readFileSync(join(here, "ui/vendor/pdf-viewer/boot.mjs"));
 const viewerContents = new Map<string, Buffer>();
 const extracted = mkdtempSync(join(tmpdir(), "cyberdeck-pdf-viewer-"));
 try {
   execFileSync("tar", ["-xzf", archive, "-C", extracted]);
   for (const name of readdirSync(extracted, { recursive: true, withFileTypes: true })) {
     if (!name.isFile()) continue;
-    const path = join(name.parentPath, name.name);
+    // Node 18.19 (iris) has Dirent.path but not parentPath.
+    const path = join(name.parentPath ?? (name as unknown as { path: string }).path, name.name);
     viewerContents.set(path.slice(extracted.length + 1), readFileSync(path));
   }
 } finally { rmSync(extracted, { recursive: true, force: true }); }
@@ -51,7 +56,7 @@ const controller = "class PDFFindController {";
 const countMatches = "    const pageMatchesCount = matches.length;";
 const viewerModule = viewerContents.get("web/viewer.mjs")!.toString();
 if (viewerModule.split(controller).length !== 2 || viewerModule.split(countMatches).length !== 2) throw new Error("Unrecognized PDF find controller");
-const findSelection = readFileSync(join(import.meta.dirname, "ui/vendor/pdf-viewer/find-selection.txt"), "utf8");
+const findSelection = readFileSync(join(here, "ui/vendor/pdf-viewer/find-selection.txt"), "utf8");
 viewerContents.set("web/viewer.mjs", Buffer.from(viewerModule.replace(controller, controller + "\n" + findSelection)
   .replace(countMatches, countMatches + '\n    this._eventBus.dispatch("navigationfindpage", {pageIndex});')));
 viewerContents.set("web/boot.mjs", bootstrap);
