@@ -136,8 +136,9 @@ configures all three from files on the node (`src/daemon/harness.ts`, applied by
   agent; the `cyberdeck` MCP grant is re-added if it went missing. The voice agent's model is never
   touched.
 
-The sync runs five seconds after every daemon start (after the MCP tool-list refresh) when the node
-has a configured identity and agents server, and on `cyberdeck seed sync` (`--voice` adopts the
+The sync runs five seconds after every daemon start (after the MCP tool-list refresh) and then every
+hour (`keepAgentsCurrent` in `src/daemon/api/voice.ts`; the fleet rules and Deck protocol in the prompt
+change between deploys) when the node has a configured identity and agents server, and on `cyberdeck seed sync` (`--voice` adopts the
 companion, `--force` rewrites prompts whose hash matches). It stores the hash of the prompt it wrote
 in the agent's `metadata.cyberdeck` on the server, so a deploy that changes the prompt updates the
 agent exactly once and a node reinstall finds the agent already current. The pack manifest lives in

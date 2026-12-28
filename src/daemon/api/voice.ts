@@ -302,22 +302,53 @@ export async function voiceSummary(bridge: SeedBridge, relay?: VoiceRelay): Prom
 const errorStatus = (e: unknown): 502 | 503 => (e instanceof SeedError && e.status === 0 && /no agent set up|identity unavailable|unreachable/.test(e.message) ? 503 : 502);
 const errorBody = (e: unknown) => ({ error: e instanceof Error ? e.message : String(e) });
 
+/** How often the agents' prompt and memory pack are re-synced after the boot sync. */
+export const AGENT_RESYNC_MS = 60 * 60_000;
+
+type AgentSyncer = Pick<SeedBridge, "refreshMcp" | "queryReady" | "syncHarness">;
+
+/**
+ * One pass: re-register the MCP tools if the list changed, then re-sync the harness and voice agents' prompt and
+ * pack. Never throws; returns what it logged, for tests.
+ */
+export async function syncAgentsOnce(bridge: AgentSyncer, log: (line: string) => void = console.log): Promise<string[]> {
+  const lines: string[] = [];
+  const say = (s: string) => { lines.push(s); log(s); };
+  try {
+    if (await bridge.refreshMcp() === "refreshed") say("seed: MCP tool list changed; re-registered with the agents server");
+  } catch (err) { say(`seed: MCP refresh failed: ${err instanceof Error ? err.message : err}`); }
+  try {
+    if (!await bridge.queryReady()) return lines;
+    const r = await bridge.syncHarness();
+    for (const a of r.agents) if (a.definition.length || a.memory.written || a.memory.deleted) say(`seed: harness sync ${a.role} ${a.agentId}: ${a.definition.join(",") || "definition unchanged"}; memory ${a.memory.written} written, ${a.memory.deleted} deleted`);
+  } catch (err) { say(`seed: harness sync failed: ${err instanceof Error ? err.message : err}`); }
+  return lines;
+}
+
+/**
+ * Keep the agents' prompt and pack current: 5 s after boot (a deploy may have changed the prompt, the tools, the
+ * pack sources or the model), then every hour. The prompt carries the fleet rules (`~/Code/AGENTS.md`) and the
+ * Deck protocol, which change between deploys; before 2026-12-24 they were synced only at boot, so after a quiet
+ * week the hub's voice agent ran on week-old rules (`cyberdeck seed status`: "prompt STALE"). A sync with nothing
+ * changed is a GetAgent and a memory listing per agent and logs nothing. Returns a stop function.
+ */
+export function keepAgentsCurrent(bridge: AgentSyncer, opts: { firstMs?: number; everyMs?: number } = {}): () => void {
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const first = setTimeout(() => {
+    void syncAgentsOnce(bridge);
+    interval = setInterval(() => void syncAgentsOnce(bridge), opts.everyMs ?? AGENT_RESYNC_MS);
+    (interval as any).unref?.();
+  }, opts.firstMs ?? 5000);
+  (first as any).unref?.();
+  return () => { clearTimeout(first); if (interval) clearInterval(interval); };
+}
+
 export function registerVoiceRoutes(app: Hono, bridge: SeedBridge, deps: VoiceDeps) {
   // The tunnel to a Probe-bound hub is kept up from here, so TALK does not pay the ssh handshake.
   if (deps.relay && process.env.NODE_ENV !== "test") keepHubWarm(deps.relay);
-  // A deploy may have added MCP tools; the agents server only sees them after a re-registration.
-  if (process.env.NODE_ENV !== "test") {
-    setTimeout(() => {
-      bridge.refreshMcp()
-        .then((r) => { if (r === "refreshed") console.log("seed: MCP tool list changed; re-registered with the agents server"); })
-        .catch((err) => console.error("seed: MCP refresh failed:", err instanceof Error ? err.message : err))
-        // Then the harness: a deploy may have changed the prompt, the pack sources, or the model.
-        .then(() => bridge.queryReady())
-        .then((ready) => (ready ? bridge.syncHarness() : null))
-        .then((r) => { if (r) for (const a of r.agents) if (a.definition.length || a.memory.written || a.memory.deleted) console.log(`seed: harness sync ${a.role} ${a.agentId}: ${a.definition.join(",") || "definition unchanged"}; memory ${a.memory.written} written, ${a.memory.deleted} deleted`); })
-        .catch((err) => console.error("seed: harness sync failed:", err instanceof Error ? err.message : err));
-    }, 5000).unref?.();
-  }
+  // A deploy may have added MCP tools; the agents server only sees them after a re-registration. Then, every
+  // hour, the agents' prompt and pack again (see `keepAgentsCurrent`).
+  if (process.env.NODE_ENV !== "test") keepAgentsCurrent(bridge);
 
   // `?profile=<name>` picks a `seed.profiles` bridge: another agents server this node signs into itself, so the hub
   // relay and the hub-missing answer do not apply. The default bridge otherwise.
