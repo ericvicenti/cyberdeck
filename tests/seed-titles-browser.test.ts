@@ -47,6 +47,7 @@ let holdHandoffRead = false, handoffReadStatus = 200;
 let holdTriggerRead = false, triggerReadStatus = 200;
 let emptySeedLists = false, childEmpty = false;
 let childLists = false, childReadStatus = 200, holdChildRead = false, malformedChild = false;
+let structuredList = "";
 let globalPaged = false, globalListStatus = 200, globalFailCursor = "", holdGlobalList = false, malformedList = "";
 let serverDialogStatus = 200, holdServerDialog = false, malformedServerDialog = "", populatedServerDialog = false;
 const reads: { node: string; action: any }[] = [];
@@ -224,6 +225,22 @@ const server = Bun.serve({hostname:"127.0.0.1",port:0,idleTimeout:60,async fetch
         : { _: "ListSessionsResponse", sessions: malformed === "sessions" ? {} : [session("one", node)],
             agents: malformed === "agents" ? null : [agent("alpha", node)],
             nextCursor: malformed === "cursor" ? 42 : action.cursor || "page-2" });
+      if (structuredList) {
+        // Real ListSessions continuations identify the final row, with a
+        // descending ID as the tiebreaker for identical timestamps.
+        const cursor = action.cursor;
+        const ids = ["two", "one", "older"];
+        const index = cursor ? ids.indexOf(cursor.idBefore) + 1 : 0;
+        if (cursor && (!index || cursor.updatedBefore !== 100 || index >= ids.length)) return fail(400, "Bad cursor");
+        const id = ids[index], updatedAt = index === 2 ? 99 : 100;
+        const next = {updatedBefore:updatedAt, idBefore:id};
+        if (index === 1 && structuredList === "mismatch") next.idBefore = "different";
+        if (index === 1 && structuredList === "bad-time") next.updatedBefore = -1;
+        const repeat = index === 1 && structuredList === "repeat";
+        return ok({ _: "ListSessionsResponse", agents: [agent("alpha", node)],
+          sessions: [{ ...session(repeat ? "two" : id, node), updatedAt }],
+          nextCursor: repeat ? {idBefore:"two", updatedBefore:100} : index < 2 ? next : undefined });
+      }
       if (globalPaged) return ok({ _: "ListSessionsResponse", agents: [agent("alpha", node)],
         sessions: [session(action.cursor === "page-3" ? "older" : action.cursor === "page-2" ? "two" : "one", node)],
         nextCursor: action.cursor === "page-3" || node === "external" && action.cursor === "page-2" ? undefined : action.cursor === "page-2" ? "page-3" : "page-2" });
@@ -502,7 +519,7 @@ async function fresh(fn:(page:Page)=>Promise<void>){
  page.setDefaultNavigationTimeout(process.env.CYBERDECK_TEST_ORIGIN ? 30000 : 12000);
  await page.route("**/*",route=>new URL(route.request().url()).origin===server.url.origin?route.continue():route.abort());
  try{await fn(page);}catch(e){console.error(JSON.stringify({title:await page.title(),body:(await page.locator("body").innerText()).slice(0,1800),errors,actions:actions.slice(-15)}));throw e;}
- finally{activityCount=120;recordedSteps=false;stepGraphStatus=200;largeGraph=false;outsideRead=200;outsideMode="";holdOutside=false;attachmentStatus=200;attachmentMalformed="";holdAttachment=false;earlierWindow=false;earlierHold=false;earlierStatus=200;earlierMalformed="";recordedFailureOwner="";recordedStatus=200;recordedMalformed="";holdRecorded=false;durableOnly=false;recordedEmpty=false;recordedLive=false;runStreamTarget="";inlineShared=false;inlineComposerAvailable=false;inlineWindowed=false;holdInlineCard=false;inlineLive=false;inlineErrorFixture=false;holdInlineGraph=false;inlineGraphStatus=200;holdInlineJournal=false;inlineWorkflow=false;malformedInlineCard="";inlineListStatus=200;inlineCardStatus=200;holdInlineList=false;malformedInlineList="";inlineSucceeded=false;runStreamMode="";holdTriggerRead=false;triggerReadStatus=200;nestedRunTools=false;holdRunJournal=false;holdHandoffRead=false;handoffReadStatus=200;detailRunStatus=200;holdDetailRun=false;malformedDetailRun="";graphStatus=200;holdGraph=false;malformedGraph="";serverDialogStatus=200;holdServerDialog=false;malformedServerDialog="";populatedServerDialog=false;emptySeedLists=false;childEmpty=false;childLists=false;childReadStatus=200;holdChildRead=false;malformedChild=false;globalPaged=false;globalListStatus=200;globalFailCursor="";holdGlobalList=false;malformedList="";hold=false;renamed="";memoryRemoved=false;memoryReadStatus=200;holdMemoryRead=false;sessionReadStatus=200;runReadStatus=200;listReadStatus=200;holdListRead=false;payloadStatus=200;holdPayload=false;malformedPayload="";for(const release of pending)release();pending.clear();await page.close();}
+ finally{structuredList="";activityCount=120;recordedSteps=false;stepGraphStatus=200;largeGraph=false;outsideRead=200;outsideMode="";holdOutside=false;attachmentStatus=200;attachmentMalformed="";holdAttachment=false;earlierWindow=false;earlierHold=false;earlierStatus=200;earlierMalformed="";recordedFailureOwner="";recordedStatus=200;recordedMalformed="";holdRecorded=false;durableOnly=false;recordedEmpty=false;recordedLive=false;runStreamTarget="";inlineShared=false;inlineComposerAvailable=false;inlineWindowed=false;holdInlineCard=false;inlineLive=false;inlineErrorFixture=false;holdInlineGraph=false;inlineGraphStatus=200;holdInlineJournal=false;inlineWorkflow=false;malformedInlineCard="";inlineListStatus=200;inlineCardStatus=200;holdInlineList=false;malformedInlineList="";inlineSucceeded=false;runStreamMode="";holdTriggerRead=false;triggerReadStatus=200;nestedRunTools=false;holdRunJournal=false;holdHandoffRead=false;handoffReadStatus=200;detailRunStatus=200;holdDetailRun=false;malformedDetailRun="";graphStatus=200;holdGraph=false;malformedGraph="";serverDialogStatus=200;holdServerDialog=false;malformedServerDialog="";populatedServerDialog=false;emptySeedLists=false;childEmpty=false;childLists=false;childReadStatus=200;holdChildRead=false;malformedChild=false;globalPaged=false;globalListStatus=200;globalFailCursor="";holdGlobalList=false;malformedList="";hold=false;renamed="";memoryRemoved=false;memoryReadStatus=200;holdMemoryRead=false;sessionReadStatus=200;runReadStatus=200;listReadStatus=200;holdListRead=false;payloadStatus=200;holdPayload=false;malformedPayload="";for(const release of pending)release();pending.clear();await page.close();}
 }
 const href=(path:string,node="")=>`${server.url}#/seed?${new URLSearchParams({r:path,...(node?{node}:{})})}`;
 const title=(page:Page,value:string)=>page.waitForFunction(value=>document.title===value,value);
@@ -1142,6 +1159,49 @@ test("Seed external-server tool details retain the signer and late reads cannot 
 const listReads = (start = 0) => reads.slice(start).filter(({ action }) => action._ === "ListSessions" && !action.agentId && !action.parentSessionId);
 const listRoute = (pages = 1, remote = "") => (remote ? `server?url=${encodeURIComponent(remote)}` : "") + (pages > 1 ? `${remote ? "&" : "?"}pages=${pages}` : "");
 const listTitle = (pages = 1, remote = "", suffix = "") => (remote ? `Sessions${pages > 1 ? ` · ${pages} pages` : ""} · ${remote} · Seed server` : pages > 1 ? `Sessions · ${pages} pages · Seed` : "Seed") + suffix + " · Cyberdeck";
+
+test("Seed session cursors restore timestamp ties on the signing node across fresh links and history", () => fresh(async page => {
+ structuredList = "valid";
+ const start = reads.length;
+ await page.goto(href(listRoute(2), "peer-b"));
+ await title(page, listTitle(2, "", " · Peer B"));
+ await page.getByText("peer-b First conversation", {exact:true}).waitFor();
+ expect(listReads(start).map(({action}) => action.cursor)).toEqual([undefined, {updatedBefore:100,idBefore:"two"}]);
+ const length = await page.evaluate(() => history.length);
+ await page.getByRole("button", {name:"Load more sessions",exact:true}).click();
+ await title(page, listTitle(3, "", " · Peer B"));
+ await page.getByText("peer-b Older conversation", {exact:true}).waitFor();
+ const link = page.url();
+ expect(link).not.toContain("Before");
+ expect(new URLSearchParams(new URL(link).hash.slice(7)).get("r")).toBe("?pages=3");
+ expect(await page.evaluate(() => history.length)).toBe(length + 1);
+ await page.goBack(); await title(page, listTitle(2, "", " · Peer B"));
+ expect(await page.getByText("peer-b Older conversation", {exact:true}).count()).toBe(0);
+ await page.goForward(); await title(page, listTitle(3, "", " · Peer B"));
+ await page.reload(); await title(page, listTitle(3, "", " · Peer B"));
+ await fresh(async tab => {
+   structuredList = "valid"; await tab.goto(link);
+   await title(tab, listTitle(3, "", " · Peer B"));
+   await tab.getByText("peer-b Older conversation", {exact:true}).waitFor();
+ });
+}), browserBudget);
+
+test("Seed session cursors reject a repeated value, bad timestamp or mismatched tail and retry in place", () => fresh(async page => {
+ for (const problem of ["repeat","bad-time","mismatch"]) {
+   structuredList = problem;
+   const start = reads.length;
+   await page.goto(href(listRoute(3)));
+   await title(page, "Sessions unavailable · Seed · Cyberdeck");
+   await page.getByText("local Second conversation", {exact:true}).waitFor();
+   expect(listReads(start).length).toBe(2);
+   const link = page.url(), length = await page.evaluate(() => history.length);
+   structuredList = "valid";
+   await page.getByRole("button", {name:"Retry", exact:true}).click();
+   await title(page, listTitle(3)); await page.getByText("local Older conversation", {exact:true}).waitFor();
+   expect(page.url()).toBe(link); expect(await page.evaluate(() => history.length)).toBe(length);
+   await page.goto("about:blank");
+ }
+}), browserBudget);
 
 test("Seed global session pages restore direct, reload and new-tab links and undo explicit Load more", () => fresh(async page => {
  globalPaged = true;
