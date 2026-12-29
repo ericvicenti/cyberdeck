@@ -487,3 +487,78 @@ test("Afterglow hides an unconfirmed previous view and restores the same player 
   expect(page.url()).toBe(outerUrl(nestedRoute));
   expect(await page.evaluate(() => history.length)).toBe(length + 1);
 });
+
+test("Afterglow accepts only the requested file and query when the child shortens an old ID", async () => {
+  await page.goto(outerUrl("series"));
+  await page.waitForFunction(() => document.title.startsWith("Series"));
+  const live = page.frames().find(f => f.url().startsWith(child.url.href))!;
+  await live.evaluate(() => { (window as any).holdParentRoute = true; document.body.dataset.player = "retained"; });
+  const length = await page.evaluate(() => history.length);
+  const id = "ABCDEF1234".repeat(4);
+  const full = "watch/" + id + "/3?playlist=a%20b&entry=2";
+  const short = "watch/abcdef1234/3?playlist=a+b&entry=2";
+  const link = (route: string) => parent.url.href + "#/applications?" + new URLSearchParams({app:"afterglow",node:"peer",route});
+  await page.evaluate(url => location.hash = new URL(url).hash, link(full));
+  await live.waitForFunction(value => (window as any).pendingParentRoute === value, full);
+  const reply = (route: string, title: string) => live.evaluate(({route,title}) => {
+    parent.postMessage({type:"afterglow:title", route, title}, new URLSearchParams(location.search).get("cyberdeck")!);
+  }, {route,title});
+  await reply(short.replace("/3?", "/4?"), "Other file");
+  await reply(short.replace("entry=2", "entry=1"), "Previous track");
+  await reply(short.replace("abcdef1234", "abcdef123"), "Partial ID");
+  await page.waitForTimeout(50);
+  expect(page.url()).toBe(link(full));
+  expect(await page.getByTestId("afterglow-frame").isVisible()).toBe(false);
+  await reply(short, "The film · Afterglow");
+  await page.waitForURL(link(short), {timeout:3000});
+  expect(await page.title()).toBe("The film · Afterglow · Cyberdeck");
+  expect(await page.getByTestId("afterglow-frame").isVisible()).toBe(true);
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await live.evaluate(() => { (window as any).holdParentRoute = false; });
+  await page.goBack();
+  await page.waitForFunction(() => document.title.startsWith("Series"));
+  await page.goForward();
+  await afterglow().getByText(short, {exact:true}).waitFor();
+  expect(await live.locator("body").getAttribute("data-player")).toBe("retained");
+  expect(page.url()).toBe(link(short));
+});
+
+test("Afterglow never sends malformed playback addresses to a retained or new player", async () => {
+  const bad = outerUrl("watch/abcdef1234/2/extra");
+  await page.goto(bad);
+  const issue = page.getByRole("heading", {name:"Invalid playback link"});
+  await issue.waitFor({timeout:3000});
+  expect(await page.title()).toBe("Invalid playback link · Afterglow · Cyberdeck");
+  expect(await page.getByTestId("afterglow-frame").count()).toBe(0);
+  await page.reload();
+  await issue.waitFor();
+  await page.getByRole("link", {name:"Go to library"}).click();
+  await afterglow().getByText("library", {exact:true}).waitFor();
+  const live = page.frames().find(f => f.url().startsWith(child.url.href))!;
+  await live.evaluate(() => { document.body.dataset.player = "retained"; });
+  await page.goBack();
+  await issue.waitFor();
+  expect(page.url()).toBe(bad);
+  expect(await live.locator("#route").textContent()).toBe("library");
+  expect(await page.getByTestId("afterglow-frame").isVisible()).toBe(false);
+  await page.goForward();
+  await afterglow().getByText("library", {exact:true}).waitFor();
+  expect(await live.locator("body").getAttribute("data-player")).toBe("retained");
+});
+
+test("Afterglow Library filters preserve the node and cannot replace the parent origin or TV settings", async () => {
+  const route = "library?tab=films&q=A+B%2BC&page=2";
+  const link = parent.url.href + "#/applications?" + new URLSearchParams({app:"afterglow",node:"peer",route});
+  await page.goto(outerUrl(route + "&cyberdeck=https%3A%2F%2Fother.invalid&tv=1") + "&node=peer");
+  await page.waitForURL(link, {timeout:3000});
+  await afterglow().getByText(route, {exact:true}).waitFor();
+  const source = new URL((await page.getByTestId("afterglow-frame").getAttribute("src"))!);
+  expect(source.hash).toBe("#" + route);
+  expect(source.searchParams.get("cyberdeck")).toBe(parent.url.origin);
+  await page.waitForFunction(() => document.title === "Films · Search: A B+C · Page 2 · Library · Afterglow · Cyberdeck");
+  await afterglow().getByRole("button", {name:"Series"}).click();
+  await page.waitForFunction(() => document.title === "Series · Afterglow · Cyberdeck");
+  await page.goBack();
+  await page.waitForFunction(() => document.title === "Films · Search: A B+C · Page 2 · Library · Afterglow · Cyberdeck");
+  expect(page.url()).toBe(link);
+});

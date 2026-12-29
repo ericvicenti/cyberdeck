@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { claimRouteTitle, routeHash, readRoute, writeRoute } from "../lib/navigation";
+import { cleanRoute, DEFAULT_ROUTE, invalidPlayback, libraryFilterChanged, libraryTitle, pathAcknowledgement } from "../lib/afterglow-navigation";
 import { musicHash } from "../lib/spotify-navigation";
 
 /** Afterglow's two halves: the media site in its frame, and the listening room Cyberdeck renders itself. */
@@ -14,17 +15,6 @@ export function AfterglowTabs({ tab, films = true }: { tab: "films" | "music"; f
       {link(tab === "music", musicHash(node ? { node } : {}), "Music", "afterglow-tab-music")}
     </span>
   );
-}
-
-const DEFAULT_ROUTE = "discover";
-
-function cleanRoute(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 4096 || /[\u0000-\u001f]/.test(value)) return null;
-  // location.hash percent-encodes spaces and non-ASCII text in the child.
-  // Compare that same representation when waiting for a route acknowledgement.
-  const fragment = new URL("about:blank");
-  fragment.hash = value.replace(/^#\/?/, "") || DEFAULT_ROUTE;
-  return fragment.hash.length <= 4096 ? fragment.hash.slice(1) : null;
 }
 
 function cleanTitle(value: unknown): string | null {
@@ -54,6 +44,7 @@ export function AfterglowFrame({
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const pendingRoute = useRef<string | null>(null);
+  const filterEdit = useRef<string | null>(null);
   const childHash = useRef<string | null>(null);
   const acknowledgementTimer = useRef<number | undefined>(undefined);
   const hasResponder = useRef(false);
@@ -68,18 +59,21 @@ export function AfterglowFrame({
   // The initial src already names this view. Later parent selections must
   // not expose the previous film while the child is still catching up.
   const [confirmedRoute, setConfirmedRoute] = useState(route);
+  const invalid = invalidPlayback(route);
   const target = new URL(url);
   const origin = target.origin;
 
   // Keep the iframe document stable across outer Back/Forward navigation.
-  const [src] = useState(() => {
+  const src = useRef<string | undefined>(undefined);
+  if (!invalid && !src.current) {
     target.searchParams.set("cyberdeck", location.origin);
     target.hash = route;
-    return target.href;
-  });
+    src.current = target.href;
+  }
 
   const sendRoute = useCallback(() => {
-    if (!visible || location.hash !== applicationHash(currentParams.current)) return;
+    if (!visible || invalid || location.hash !== applicationHash(currentParams.current)) return;
+    filterEdit.current = null;
     pendingRoute.current = cleanRoute(currentParams.current.get("route")) || DEFAULT_ROUTE;
     const requestedHash = location.hash;
     window.clearTimeout(acknowledgementTimer.current);
@@ -90,14 +84,14 @@ export function AfterglowFrame({
     frame.current?.contentWindow?.postMessage(
       {
         type: "cyberdeck:navigate",
-        route: cleanRoute(currentParams.current.get("route")) || DEFAULT_ROUTE,
+        route: pendingRoute.current,
       },
       origin,
     );
-  }, [origin, visible]);
+  }, [origin, visible, invalid]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || invalid) return;
     let releaseTitle = claimRouteTitle(name);
 
     const receive = (event: MessageEvent) => {
@@ -115,31 +109,36 @@ export function AfterglowFrame({
 
       // Parent Back/Forward wins over child events queued for the old route.
       // A title/navigation acknowledgement for the requested route reopens it.
-      if (pendingRoute.current && incoming !== pendingRoute.current) return;
-      if (data.type === "afterglow:title" || data.type === "afterglow:navigation") {
-        hasResponder.current = true;
-        pendingRoute.current = null;
-        window.clearTimeout(acknowledgementTimer.current);
-        setUnanswered("");
-      }
+      if (data.type !== "afterglow:title" && data.type !== "afterglow:navigation") return;
+      const pending = pendingRoute.current;
+      const normalized = pending !== null && incoming !== pending;
+      if (normalized && incoming !== pathAcknowledgement(pending)) return;
+      hasResponder.current = true;
+      pendingRoute.current = null;
+      window.clearTimeout(acknowledgementTimer.current);
+      setUnanswered("");
 
-      if (data.type === "afterglow:navigation") {
+      if (normalized || data.type === "afterglow:navigation") {
         const next = new URLSearchParams(currentParams.current);
         next.set("route", incoming);
         const hash = applicationHash(next);
         if (location.hash !== hash) {
           // The child has already applied this route. Echoing it back could
           // overwrite a second selection while the first acknowledgement travels.
+          const editing = !pending && data.mode === "replace" &&
+            libraryFilterChanged(currentParams.current.get("route") || DEFAULT_ROUTE, incoming);
+          const replace = editing ? filterEdit.current === location.hash : normalized || data.mode === "replace";
+          filterEdit.current = editing ? hash : null;
           childHash.current = hash;
           currentParams.current = next;
-          writeRoute("applications", next, data.mode === "replace" ? "replace" : "push");
+          writeRoute("applications", next, replace ? "replace" : "push");
         }
       }
 
       const activeRoute = cleanRoute(currentParams.current.get("route")) || DEFAULT_ROUTE;
-      if ((data.type === "afterglow:title" || data.type === "afterglow:navigation") && incoming === activeRoute) {
+      if (incoming === activeRoute) {
         setConfirmedRoute(incoming);
-        const childTitle = cleanTitle(data.title);
+        const childTitle = libraryTitle(incoming, cleanTitle(data.title));
         if (childTitle) {
           releaseTitle();
           releaseTitle = claimRouteTitle(childTitle);
@@ -153,7 +152,7 @@ export function AfterglowFrame({
       window.removeEventListener("message", receive);
       releaseTitle();
     };
-  }, [name, origin, sendRoute, visible]);
+  }, [name, origin, sendRoute, visible, invalid]);
 
   const hash = applicationHash(params);
   useEffect(() => {
@@ -168,10 +167,11 @@ export function AfterglowFrame({
     if (!fromChild) sendRoute();
   }, [hash, sendRoute]);
 
-  const unavailable = visible && unanswered === hash;
+  const unavailable = visible && !invalid && unanswered === hash;
   useEffect(() => {
+    if (visible && invalid) return claimRouteTitle(`Invalid playback link · ${name}`, hash);
     if (unavailable) return claimRouteTitle(`View unavailable · ${name}`, hash);
-  }, [unavailable, hash, name]);
+  }, [visible, invalid, unavailable, hash, name]);
   const standalone = new URL(url);
   standalone.searchParams.delete("cyberdeck");
   standalone.hash = route;
@@ -197,6 +197,7 @@ export function AfterglowFrame({
         <AfterglowTabs tab="films" />
         <span className="flex-1" />
         <button
+          disabled={invalid}
           onClick={() =>
             frame.current?.contentWindow?.postMessage({ type: "cyberdeck:reload" }, origin)
           }
@@ -204,6 +205,12 @@ export function AfterglowFrame({
           Reload
         </button>
       </div>
+      {visible && invalid && <div role="alert" className="p-4">
+        <h1>Invalid playback link</h1>
+        <a className="inline-flex min-h-11 items-center underline" href={routeHash("applications", {
+          app: "afterglow", route: "library", ...(params.get("node") ? { node: params.get("node")! } : {}),
+        })}>Go to library</a>
+      </div>}
       {unavailable && <div role="alert" className="flex flex-wrap items-center gap-x-4 border-b border-zinc-800 px-4 py-2 text-sm">
         <span>Afterglow hasn’t confirmed this view.</span>
         {portal && <>
@@ -217,9 +224,9 @@ export function AfterglowFrame({
         <a className="inline-flex min-h-11 items-center underline" href={standalone.href} target="_blank" rel="noopener noreferrer">Open Afterglow separately</a>
         <button className="min-h-11 underline" onClick={retryConnection}>Retry connection</button>
       </div>}
-      {visible && !unavailable && confirmedRoute !== route && <p role="status" className="p-4">Opening Afterglow…</p>}
-      <iframe
-        hidden={unavailable || confirmedRoute !== route}
+      {visible && !invalid && !unavailable && confirmedRoute !== route && <p role="status" className="p-4">Opening Afterglow…</p>}
+      {src.current && <iframe
+        hidden={invalid || unavailable || confirmedRoute !== route}
         key={retry?.attempt || 0}
         ref={frame}
         data-testid="afterglow-frame"
@@ -231,11 +238,11 @@ export function AfterglowFrame({
           if (visible && input.__cyberdeckInputBridge) input.__cyberdeckTV?.focusElement(event.currentTarget);
         }}
         title={name}
-        src={retry?.src || src}
+        src={retry?.src || src.current}
         allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
         allowFullScreen
         className="min-h-0 w-full flex-1 border-0 bg-black"
-      />
+      />}
     </section>
   );
 }
