@@ -543,7 +543,7 @@ describe("mcp brief mode", () => {
     expect(sentence(await call(client, "repos_detail", { repo: "Livedemo", brief: true }))).toContain("Livedemo");
     expect(sentence(await call(client, "sessions_search", { query: "zzz-none", brief: true }))).toContain("No cc or cx sessions match");
     const services = await call(client, "services", { probe: true, brief: true });
-    expect(sentence(services)).toContain("3 services checked, 1 down: web-api on other.");
+    expect(sentence(services)).toContain("2 of 3 services up, 1 down: web-api on other.");
     expect((services.structuredContent as any).down).toEqual(["web-api on other"]);
     expect(sentence(await call(client, "collab_tasks", { brief: true }))).toContain("collab task");
     expect(sentence(await call(client, "scan", { brief: true }))).toMatch(/^(Rescan started on test-node|test-node is already scanning)/);

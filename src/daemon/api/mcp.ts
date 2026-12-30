@@ -10,6 +10,7 @@
 // Stateless: every POST gets a fresh McpServer + transport (the documented pattern for a
 // server with no per-session state), so a node restart never strands a client session.
 // Tool names stay short because Seed prefixes them with the server name (`cyberdeck__status`).
+import { summarizeServices } from "../../shared/servicesay";
 import type { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -578,13 +579,13 @@ export function buildMcpServer(db: Database, cfg: CyberdeckConfig, control: Cont
         result = control.lastProbe() ?? { probedAt: null, rows: [], note: "no probe yet; call with probe: true" };
       }
       const rows = result.rows as ServiceProbe["rows"];
-      // A service probed more than once on a host (two types in the manifest) is said once.
-      const down = [...new Set(rows.filter((r) => r.ok === false).map((r) => `${r.service} on ${r.host}`))];
-      const unknown = [...new Set(rows.filter((r) => r.ok === null).map((r) => `${r.service} on ${r.host}`))];
+      // An unreachable host is one fact, not N unknown services; "all up" only when every service answered up.
+      const sum = summarizeServices(rows);
+      const { down, unknown } = sum;
       const sentence = !result.probedAt
         ? "No service probe has run yet; ask again with probe true."
-        : `Probe ${ago(Date.now() - Date.parse(result.probedAt))}: ${plural(rows.length, "service")} checked, ${down.length ? `${down.length} down: ${listOf(down)}` : "all up"}${unknown.length ? `; ${listOf(unknown)} unknown` : ""}.`;
-      return spoken(sentence, result, brief, { probedAt: result.probedAt, services: rows.length, down, unknown });
+        : `Probe ${ago(Date.now() - Date.parse(result.probedAt))}: ${sum.sentence}`;
+      return spoken(sentence, result, brief, { probedAt: result.probedAt, services: sum.total, up: sum.up, down, unreachable: sum.unreachable, unknown });
     }
   );
 
