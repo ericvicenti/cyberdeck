@@ -174,7 +174,7 @@ try {
     await tab.close();
     passed.push("Library filters, page, selected node, history, reload and fresh tab");
     const length=await page.evaluate(()=>history.length);
-    const filter=frame.getByRole("searchbox",{name:"Filter the library by name"});
+    const filter=frame.getByRole("searchbox",{name:/^Filter (?:the library )?by name$/});
     await filter.fill("Friends");
     await filter.pressSequentially(" 49");
     await title(page,"Films · Search: Friends 49 · Library");
