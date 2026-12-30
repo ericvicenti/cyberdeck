@@ -508,3 +508,50 @@ test("PDF original links the exact Find occurrence and keeps missing matches rec
   await title("guide.pdf · Find · Page 2 of 3 · Original PDF · Cyberdeck");
   expect(mutations).toEqual([]);expect(errors).toEqual([]);
 });
+
+// The default headless shell lacks Chromium's native PDF extension. Run with
+// CYBERDECK_PDF_BROWSER_CHANNEL=chromium and the full Playwright browser.
+if (process.env.CYBERDECK_PDF_BROWSER_CHANNEL === "chromium") {
+  test("PDF detached browser viewer restores the selection and owns its later navigation", async () => {
+    await go("/private.pdf", {node:"peer-a", original:"1", page:"2", zoom:"125"});
+    const expected = "private.pdf · Page 2 of 3 · Original PDF · Peer A · Cyberdeck";
+    await title(expected);
+    const selected = page.url(), length = await page.evaluate(() => history.length);
+    const [tab] = await Promise.all([
+      page.context().waitForEvent("page"),
+      page.getByRole("link", {name:"Open in browser viewer"}).click(),
+    ]);
+    try {
+      await tab.waitForURL(/^blob:.*#page=2&zoom=125$/);
+      expect(await tab.evaluate(() => !!opener)).toBe(false);
+      const extension = () => tab.frames().find(f => f.url().startsWith("chrome-extension://"));
+      const viewer = extension() || await tab.waitForEvent("framenavigated", {
+        predicate: frame => frame.url().startsWith("chrome-extension://"), timeout:8000,
+      });
+      const toolbar = viewer.locator("viewer-toolbar");
+      const number = toolbar.locator("viewer-page-selector input");
+      await viewer.waitForFunction(() => {
+        const bar = document.querySelector("pdf-viewer")?.shadowRoot?.querySelector("viewer-toolbar")?.shadowRoot;
+        return bar?.querySelector("viewer-page-selector")?.shadowRoot?.querySelector("input")?.value === "2"
+          && bar.querySelector("input")?.value === "125%";
+      }, null, {timeout:8000});
+      expect(await number.inputValue()).toBe("2");
+      await number.fill("3");
+      await number.press("Enter");
+      await number.blur();
+      await page.getByTestId("nav-controls").click();
+      await title("Controls · Cyberdeck");
+      expect(await number.inputValue()).toBe("3");
+      await page.goBack();
+      await title(expected);
+      expect(page.url()).toBe(selected);
+      expect(await page.evaluate(() => history.length)).toBe(length + 1);
+      expect(await number.inputValue()).toBe("3");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].node).toBe("peer-a");
+      expect(requests[0].authorization).toBe("Bearer fixture-token");
+      expect(mutations).toEqual([]);
+      expect(errors).toEqual([]);
+    } finally { await tab.close(); }
+  });
+}

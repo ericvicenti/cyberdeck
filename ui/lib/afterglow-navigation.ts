@@ -1,6 +1,8 @@
 // The dashboard carries Afterglow's internal route, not the child's host,
 // presentation settings or optional human-readable title slug.
 export const DEFAULT_ROUTE = "discover";
+const personPath = /^person\/Q\d+$/;
+const creditRoles = new Set(["Director", "Writer", "Creator", "Cast", "Producer", "Composer"]);
 const tabs = new Map([["films", "Films"], ["shows", "Shows"], ["music", "Music"], ["downloads", "Downloads"]]);
 
 function withQuery(path: string, params: URLSearchParams) {
@@ -16,7 +18,10 @@ export function cleanRoute(value: unknown): string | null {
   if (at !== -1) {
     const path = route.slice(0, at);
     const query = new URLSearchParams(route.slice(at + 1));
-    if (path === "library") {
+    if (personPath.test(path)) {
+      const role = query.get("role");
+      route = role && creditRoles.has(role) ? withQuery(path, new URLSearchParams({ role })) : path;
+    } else if (path === "library") {
       const tab = query.get("tab") || "";
       const search = query.get("q"), page = query.get("page") || "";
       const next = new URLSearchParams();
@@ -71,12 +76,26 @@ export function libraryFilterChanged(previous: string, next: string) {
   return before && after && before.get("tab") === after.get("tab") && before.get("q") !== after.get("q");
 }
 
-export function libraryTitle(route: string, reported: string | null) {
+// The path-based client replaces its own entry on credit chip clicks. Each
+// selection is a separate destination in the dashboard. Never promote a
+// redirected person, a modal, or a parent acknowledgement into a new visit.
+export function creditRoleChanged(previous: string, next: string) {
+  const path = previous.split("?", 1)[0];
+  return personPath.test(path) && next.split("?", 1)[0] === path && previous !== next;
+}
+
+export function afterglowTitle(route: string, reported: string | null, fragmentClient: boolean) {
   const query = route.indexOf("?");
   if (query < 0) return reported;
   const params = new URLSearchParams(route.slice(query + 1));
   if (params.has("person")) return reported;
   const path = route.slice(0, query);
+  if (!fragmentClient && personPath.test(path) && reported?.endsWith(" · Afterglow")) {
+    const role = params.get("role");
+    if (role && creditRoles.has(role) && !reported.endsWith(" · " + role + " · Afterglow")) {
+      return reported.replace(/ · Afterglow$/, " · " + role + " · Afterglow");
+    }
+  }
   if (path.startsWith("library/show/") && reported?.endsWith(" · Afterglow") && reported !== "Show unavailable · Afterglow") {
     const season = params.get("season");
     if (season && /^\d+$/.test(season)) {

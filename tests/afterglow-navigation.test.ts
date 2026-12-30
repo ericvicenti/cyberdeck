@@ -562,3 +562,36 @@ test("Afterglow Library filters preserve the node and cannot replace the parent 
   await page.waitForFunction(() => document.title === "Films · Search: A B+C · Page 2 · Library · Afterglow · Cyberdeck");
   expect(page.url()).toBe(link);
 });
+
+test("Afterglow credit filters add one history entry per role, preserving the selected person and frame", async () => {
+  const person = "person/Q42";
+  await page.goto(outerUrl(person + "?role=All&role=Writer&unknown=1"));
+  await page.waitForURL(outerUrl(person));
+  await afterglow().getByText(person, { exact: true }).waitFor();
+  const frame = page.frames().find(f => f.url().startsWith(child.url.href))!;
+  const length = await page.evaluate(() => history.length);
+  const select = (route: string) => frame.evaluate(route => {
+    history.replaceState(null, "", "#" + route);
+    parent.postMessage({ type: "afterglow:navigation", mode: "replace", route, title: "Ada · Afterglow" },
+      new URLSearchParams(location.search).get("cyberdeck")!);
+  }, route);
+  await select(person + "?role=Writer");
+  await page.waitForFunction(() => document.title === "Ada · Writer · Afterglow · Cyberdeck");
+  await select(person + "?role=Writer");
+  await select(person + "?role=Director");
+  await page.waitForFunction(() => document.title === "Ada · Director · Afterglow · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(length + 2);
+  await page.goBack();
+  await frame.getByText(person + "?role=Writer", { exact: true }).waitFor();
+  await page.goBack();
+  await frame.getByText(person, { exact: true }).waitFor();
+  await page.goForward();
+  await frame.getByText(person + "?role=Writer", { exact: true }).waitFor();
+  expect(await currentRoute()).toBe(person + "?role=Writer");
+  expect(await page.evaluate(() => history.length)).toBe(length + 2);
+  await select("person/Q43?role=invalid");
+  await page.waitForURL(outerUrl("person/Q43"));
+  await page.goBack();
+  await frame.getByText(person, { exact: true }).waitFor();
+  expect(await currentRoute()).toBe(person);
+});

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { claimRouteTitle, routeHash, readRoute, writeRoute } from "../lib/navigation";
-import { cleanRoute, DEFAULT_ROUTE, invalidPlayback, libraryFilterChanged, libraryTitle, pathAcknowledgement } from "../lib/afterglow-navigation";
+import { afterglowTitle, cleanRoute, creditRoleChanged, DEFAULT_ROUTE, invalidPlayback, libraryFilterChanged, pathAcknowledgement } from "../lib/afterglow-navigation";
 import { musicHash } from "../lib/spotify-navigation";
 
 /** Afterglow's two halves: the media site in its frame, and the listening room Cyberdeck renders itself. */
@@ -125,9 +125,12 @@ export function AfterglowFrame({
         if (location.hash !== hash) {
           // The child has already applied this route. Echoing it back could
           // overwrite a second selection while the first acknowledgement travels.
-          const editing = !pending && data.mode === "replace" &&
-            libraryFilterChanged(currentParams.current.get("route") || DEFAULT_ROUTE, incoming);
-          const replace = editing ? filterEdit.current === location.hash : normalized || data.mode === "replace";
+          const previous = currentParams.current.get("route") || DEFAULT_ROUTE;
+          const editing = !pending && data.mode === "replace" && libraryFilterChanged(previous, incoming);
+          // Fragment clients already push chip clicks and replace repairs.
+          const creditClick = data.routeFormat !== "fragment" && creditRoleChanged(previous, incoming);
+          const replace = editing ? filterEdit.current === location.hash
+            : normalized || (data.mode === "replace" && !creditClick);
           filterEdit.current = editing ? hash : null;
           childHash.current = hash;
           currentParams.current = next;
@@ -138,7 +141,7 @@ export function AfterglowFrame({
       const activeRoute = cleanRoute(currentParams.current.get("route")) || DEFAULT_ROUTE;
       if (incoming === activeRoute) {
         setConfirmedRoute(incoming);
-        const childTitle = libraryTitle(incoming, cleanTitle(data.title));
+        const childTitle = afterglowTitle(incoming, cleanTitle(data.title), data.routeFormat === "fragment");
         if (childTitle) {
           releaseTitle();
           releaseTitle = claimRouteTitle(childTitle);

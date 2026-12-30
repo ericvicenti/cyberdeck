@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-29. Open coverage is listed with each route owner.
+Updated 2026-12-30. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-29.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-30.md`.
 
 ## Source and rollout status
 
@@ -66,7 +66,7 @@ credentials should not be replayed from a link.
 | `applications` / Applications | application id, Casework example, pairing dialog, reload | Id, unknown-id and unavailable-listing errors/titles covered; failed lookups retain the requested link instead of showing an ordinary app list. The connection instructions use `panel=connect`. Showing the QR requires an explicit click. Catalog retry reads the same link in place. Visited generic iframe documents now survive primary-view, application and node navigation. Opening the application card restores its registered entry in the existing iframe, including its initial query and fragment. Opt-in generic SPA navigation restores root-relative child routes/titles via an origin/source/request-bound bridge and keeps one history owner. Commander has a bridge integration for its main views, trainer tabs/inspectors/filters, workshop tabs/run inspection, community directory and active-match menu/chat/help/workshop. Replay reads now distinguish missing, denied, unavailable and invalid content; directory reads have route-bound error titles, retry and hidden-response protection. Match/decision archive reads now validate selected identities, page data and rendered board shapes; missing/denied/unavailable/invalid outcomes retry at the same URL without replacing the inspector or issuing commands (November 10). Other malformed responses and real remote-match availability still need coverage. Unsupported nested links in noncooperating apps report a restoration error. See `docs/EMBEDDED-NAVIGATION.md`. |
 | `applications?app=crate` / Clipper Crate | owned and Rekordbox playlists, folders, query, sort and selected rows | A retained iframe shares canonical child routes and titles with Applications. The parent owns Back/Forward. Existing playback survives view changes. Fresh links read the library without starting audio. Compact ranges and occurrence IDs restore multiselection. Larger selections use a content-addressed row-ID snapshot in Crate’s private library. Reopening its short link reads that snapshot. Missing/denied reads keep the URL, and a delayed save cannot replace a later selection or a restored visit. |
 | `applications?app=soniq` / Soniq | studio track/scene/bar/step, steps/piano editor, library query/category/source/offset, project and export dialogs | Clipper's Studio cooperates with the retained frame for track/scene/bar/step, editor mode, library visibility/query/category/source/page/sample, and the Projects dialog/selected snapshot. Direct links, reload, new tabs, Back/Forward and truthful errors/titles are covered. Links select snapshots without loading them; only Load selected snapshot changes the project. Project list loading, denied/unavailable reads, retry and late-response isolation are covered. A real AudioContext with a verified silent sink survives dialog/history/primary-view changes. External project changes retain selected IDs with honest errors; delayed load/import completions cannot reset a later selection or navigation round trip. Invalid-link recovery uses parent history and retains the same iframe. Piano-roll octave 0–8 now restores through canonical links, reload and history; the default 4 is omitted. Nondefault visible ranges name the title, and switching editors retains the selected range without changing notes or audio ownership. Starlight's separate older prototype is preserved. |
-| `applications?app=afterglow` / AfterglowFrame + BoticalMedia/public/navigation.js | child route, season/episode, search/filter, person dialog, music and YouTube state | Watch links identify a file by full or short ID and file index. Library links preserve tab, filter, page and show season. Opening a paused, incomplete file waits for explicit resume. Rapid child selections and encoded Unicode search routes are covered. The bridge retains exact origin+source, parent-only history, route restoration, stable iframe, title cleanup. Browser regressions now prove document/timer continuity across primary views, other apps and node changes, plus hidden-message isolation and route/title restoration. A pending parent route rejects stale child acknowledgements. Aliases replace the current entry. An invalid watch route leaves the player untouched and offers a link to the Library. No production media is played by these checks. |
+| `applications?app=afterglow` / AfterglowFrame + BoticalMedia/public/navigation.js | child route, season/episode, search/filter, person dialog, music and YouTube state | Credit roles restore on person pages and in the private person dialog. Watch links identify a file by full or short ID and file index. Library links preserve tab, filter, page and show season. Opening a paused, incomplete file waits for explicit resume. Rapid child selections and encoded Unicode search routes are covered. The bridge retains exact origin+source, parent-only history, route restoration, stable iframe, title cleanup. Browser regressions now prove document/timer continuity across primary views, other apps and node changes, plus hidden-message isolation and route/title restoration. A pending parent route rejects stale child acknowledgements. Aliases replace the current entry. An invalid watch route leaves the player untouched and offers a link to the Library. No production media is played by these checks. |
 | `applications?app=vimm` / Vault | tabs, system, query, letter, page; selected retro title modal | Covered. `game=<catalog-id>` restores a detail from its shelf/catalog/list context on fresh open, reload and history without starting playback. Invalid tab/system/query/letter/page/game values normalize; missing IDs retain an honest error/title. My list and ready-to-play metadata remain browser-local by design. |
 | VaultPlayer / vault download and storage | running emulator, ROM cache, save state, native N64 handoff, pause menu | Play retains the selected game detail URL, while fresh links and reloads show details without starting or downloading a game. The owner survives app, primary-view, node and screen-remote navigation. Hidden games leave the modal top layer, release keyboard/controller handlers and cannot steal focus or titles. Resume returns to the existing core; explicit Save & exit completes it. Real NES homebrew fixtures prove continuity and responsive save/exit. Native N64/gamepad hardware remains unverified. |
 | SteamVault / Steam | selected game, PC tab, query; native install/game/session/cloud-save decisions | `steam=<id>` detail added, resolves from serving-node library, restores without Play. Game/cloud decision/quit remain runtime/confirmation actions. Selected PC-game links now show loading, denied/unavailable reads, unsupported machines and missing-game states with matching titles. Retry preserves history; overlapping polls cannot replace a newer read or trigger a stale lock. Keep background Steam/client/kiosk alive. |
@@ -1919,4 +1919,36 @@ bun run build
 bun test tests/afterglow-navigation.test.ts tests/embedded-navigation.test.ts --timeout 90000
 bun test tests/seed-titles-browser.test.ts -t '^Seed (session cursors|global session pages|server pages|global list rounds|malformed lists|later global|delayed global)' --timeout 90000
 AFTERGLOW_PUBLIC=/path/to/afterglow/public bun scripts/check-afterglow-watch-links.ts
+```
+
+
+### Afterglow credits and detached PDF navigation (December 30)
+
+A person can appear in a dialog over another page, for example
+`saved?person=Q42&role=Writer`, or at `person/Q42?role=Writer`. The latter
+has no underlying page. The private fragment client opens it over My list.
+The parent keeps the selected node, gives each credit filter one history
+entry and omits the default All. The path client replaces its own location
+when a credit chip is clicked. The private client labels its messages
+`routeFormat: "fragment"` and already distinguishes clicks from corrections.
+Only the registered origin and window may send either form. A repair for a
+role missing from the private catalog replaces the existing entry. The
+dialog owns loading, denial, missing person and retry titles. History changes
+confined to the dialog leave the underlying Library player in place.
+
+The detached PDF test uses Playwright's full Chromium build. It opens the
+built-in viewer from a peer's authenticated three-page fixture, checks the
+actual page and zoom controls, changes the detached page, then navigates the
+dashboard away and back. The shareable address remains the dashboard URL.
+A browser-created blob is local to that browser and has its own lifetime.
+This check covers Chromium's PDF viewer only.
+
+Run from a production build with a local copy of each supported Afterglow
+client. The people fixture blocks external requests and uses fictional
+credits. The default headless shell lacks the browser PDF extension.
+
+```sh
+bun test tests/afterglow-navigation.test.ts tests/embedded-navigation.test.ts --timeout 90000
+AFTERGLOW_PUBLIC=/path/to/afterglow/public bun scripts/check-afterglow-people.ts
+CYBERDECK_PDF_BROWSER_CHANNEL=chromium bun test tests/pdf-navigation.test.ts -t 'PDF detached'
 ```
