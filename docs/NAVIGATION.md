@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-30. Open coverage is listed with each route owner.
+Updated 2026-12-31. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-30.md`.
+`handoff/routines/cyberdeck-navigation/2026-12-31.md`.
 
 ## Source and rollout status
 
@@ -62,7 +62,7 @@ credentials should not be replayed from a link.
 | `disks` / Disks | capacity map target, machine, volume, measured folder branch, pool error disclosure | Links name the node and both volume identifiers. Additional open branches and pool disclosures survive focus changes. Missing measurements, offline or unknown nodes and denied maps keep their URL and title. |
 | `storage` / Storage | node, filesystem and mount identify a volume; loading, last reading, errors and retry | Added to this inventory after the November 12–13 storage changes. Canonical explicit `node=self`, first-value singleton parameters, direct/reload/new-tab/history restoration and both identity fields are covered (November 14). Missing, invalid, unpaired/offline, denied, unavailable and malformed reads have owned titles. Peer reads wait for fleet discovery; delayed/overlapping reads cannot restore old errors, replace newer readings, rename another view or lock another node. Retry retains the URL; a failed refresh preserves a visibly marked last reading. |
 | `decisions` / Decisions | expanded queue cards, Add form, answers and drafts | Card headings link to a single item. Repeated `item` parameters restore all expanded cards in stable order. `panel=add` reopens the form. Reads distinguish a missing decision, an unavailable review source, a failed queue and a locked session. Answers and draft text stay out of URLs. The queue belongs to the serving host. |
-| `controls` / Controls | control diagram, bindings/editor, reset notice | Static route/title covered where installed. Binding changes are settings, not navigation. Keyboard/gamepad mode preferences remain local. |
+| `controls` / Controls | control diagram, bindings/editor, reset notice | Controller Back uses dashboard history, including nested app routes. The controller keyboard can commit or cancel text without changing routes. Binding changes are settings, not navigation. Keyboard/gamepad mode preferences remain local. |
 | `applications` / Applications | application id, Casework example, pairing dialog, reload | Id, unknown-id and unavailable-listing errors/titles covered; failed lookups retain the requested link instead of showing an ordinary app list. The connection instructions use `panel=connect`. Showing the QR requires an explicit click. Catalog retry reads the same link in place. Visited generic iframe documents now survive primary-view, application and node navigation. Opening the application card restores its registered entry in the existing iframe, including its initial query and fragment. Opt-in generic SPA navigation restores root-relative child routes/titles via an origin/source/request-bound bridge and keeps one history owner. Commander has a bridge integration for its main views, trainer tabs/inspectors/filters, workshop tabs/run inspection, community directory and active-match menu/chat/help/workshop. Replay reads now distinguish missing, denied, unavailable and invalid content; directory reads have route-bound error titles, retry and hidden-response protection. Match/decision archive reads now validate selected identities, page data and rendered board shapes; missing/denied/unavailable/invalid outcomes retry at the same URL without replacing the inspector or issuing commands (November 10). Other malformed responses and real remote-match availability still need coverage. Unsupported nested links in noncooperating apps report a restoration error. See `docs/EMBEDDED-NAVIGATION.md`. |
 | `applications?app=crate` / Clipper Crate | owned and Rekordbox playlists, folders, query, sort and selected rows | A retained iframe shares canonical child routes and titles with Applications. The parent owns Back/Forward. Existing playback survives view changes. Fresh links read the library without starting audio. Compact ranges and occurrence IDs restore multiselection. Larger selections use a content-addressed row-ID snapshot in Crate’s private library. Reopening its short link reads that snapshot. Missing/denied reads keep the URL, and a delayed save cannot replace a later selection or a restored visit. |
 | `applications?app=soniq` / Soniq | studio track/scene/bar/step, steps/piano editor, library query/category/source/offset, project and export dialogs | Clipper's Studio cooperates with the retained frame for track/scene/bar/step, editor mode, library visibility/query/category/source/page/sample, and the Projects dialog/selected snapshot. Direct links, reload, new tabs, Back/Forward and truthful errors/titles are covered. Links select snapshots without loading them; only Load selected snapshot changes the project. Project list loading, denied/unavailable reads, retry and late-response isolation are covered. A real AudioContext with a verified silent sink survives dialog/history/primary-view changes. External project changes retain selected IDs with honest errors; delayed load/import completions cannot reset a later selection or navigation round trip. Invalid-link recovery uses parent history and retains the same iframe. Piano-roll octave 0–8 now restores through canonical links, reload and history; the default 4 is omitted. Nondefault visible ranges name the title, and switching editors retains the selected range without changing notes or audio ownership. Starlight's separate older prototype is preserved. |
@@ -1951,4 +1951,44 @@ credits. The default headless shell lacks the browser PDF extension.
 bun test tests/afterglow-navigation.test.ts tests/embedded-navigation.test.ts --timeout 90000
 AFTERGLOW_PUBLIC=/path/to/afterglow/public bun scripts/check-afterglow-people.ts
 CYBERDECK_PDF_BROWSER_CHANNEL=chromium bun test tests/pdf-navigation.test.ts -t 'PDF detached'
+```
+
+### Controller Back and PDF readers (December 31)
+
+Controller Back follows the previous entry in the same dashboard. Replaced
+search text is skipped, and browser Forward can still return to the next
+machine or app selection. On a fresh application link with no previous
+dashboard entry, Back replaces the entry with the Applications list for the
+selected node. Another Back returns home. Older web views use a boolean
+entry marker when the browser cannot identify the preceding document.
+
+In kiosk mode the dashboard can send a Back press to its focused app.
+Transient controls, including the controller keyboard, get first use of
+the press. For registered routes, the input bridge checks the parent,
+frame origin, focus and current URL before letting the dashboard traverse
+history. The frame cannot issue a controller action. A running kiosk uses
+the input bundle it compiled at startup until its next normal launch.
+
+The native N64 test runs the real Vault UI against a loopback fixture. A
+delayed launch acknowledgment arrives while Files is open. Back and Forward
+keep one launch, and a change of game owner dismisses the old UI without
+stopping the new game. This covers the browser handoff. Hardware input and
+the native emulator still require device checks.
+
+Firefox can load the original PDF reader in a portal that denies HTTP
+frames. Its local reader explicitly allows packaged assets under the
+dashboard origin and resolves annotation images beside the pinned CSS.
+Chromium and Firefox tests inspect the detached page and zoom controls.
+WebKit exposes the PDF plug-in and its address to the test. Page rendering
+and later native control changes in that plug-in remain unverified.
+
+After building, run the following with the corresponding Playwright
+browsers installed. Each test uses loopback fixtures.
+
+```sh
+bun test tests/tv-browser.test.ts tests/vault-navigation.test.ts --timeout 90000
+bun test tests/{afterglow-navigation,embedded-navigation,navigation-browser}.test.ts -t 'controller Back|kiosk Back' --timeout 90000
+for channel in chromium firefox webkit; do
+  CYBERDECK_PDF_BROWSER_CHANNEL="$channel" bun test tests/pdf-navigation.test.ts -t 'PDF detached|PDF original (opens a shareable|toolbar shares|works through|preserves its full|shared links)' --timeout 60000
+done
 ```

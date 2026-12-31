@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test as bunTest } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, firefox, webkit, type Browser, type Page } from "playwright";
 import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import { navigationPdf } from "./fixtures/navigation-pdf";
@@ -61,11 +61,20 @@ async function held(key: string) {
     await Bun.sleep(10);
   }
 }
-beforeAll(async () => { browser = await chromium.launch(process.env.CYBERDECK_PDF_BROWSER_CHANNEL ? { channel: process.env.CYBERDECK_PDF_BROWSER_CHANNEL } : {}); });
+const channel = process.env.CYBERDECK_PDF_BROWSER_CHANNEL;
+beforeAll(async () => {
+  browser = channel === "firefox" ? await firefox.launch({ firefoxUserPrefs: { "pdfjs.disabled": false } })
+    : channel === "webkit" ? await webkit.launch()
+    : await chromium.launch(channel ? { channel } : {});
+});
 beforeEach(async () => {
   for (const release of delayed.values()) release(); delayed.clear();
   await page?.context().close();
   const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+  if (channel === "firefox") await context.route("**/*", route => {
+    const dest = new URL(route.request().url());
+    return dest.origin === server.url.origin ? route.continue() : route.abort();
+  });
   await context.addInitScript(() => localStorage.setItem("cyberdeck-token", "fixture-token"));
   page = await context.newPage(); page.setDefaultTimeout(12000);
   page.on("pageerror", e => errors.push(e.message));
@@ -331,7 +340,7 @@ test("PDF original toolbar shares page and zoom, restores form ownership and sav
   await input.fill("Keep my unsaved form");
   const shared = page.url(), count = await page.evaluate(() => history.length);
   const number = frame.locator("#pageNumber");
-  await number.fill("3"); await number.press("Enter");
+  await number.click(); await number.fill("3"); await number.press("Enter");
   await title("guide.pdf · Page 3 of 3 · Original PDF · Peer A · Cyberdeck");
   expect(await param("page")).toBe("3");
   await frame.locator("#scaleSelect").selectOption("1.5");
@@ -394,6 +403,10 @@ test("PDF original works through gateways that deny framing HTTP documents", asy
   await go("/guide.pdf",{original:"1",page:"2"});
   await title("guide.pdf · Page 2 of 3 · Original PDF · Cyberdeck");
   expect(await page.frameLocator('iframe[title="guide.pdf"]').locator("#pageNumber").inputValue()).toBe("2");
+  const note = page.frameLocator('iframe[title="guide.pdf"]').locator('img[src$="annotation-note.svg"]');
+  await note.waitFor({ state: "attached" });
+  await note.evaluate((image: HTMLImageElement) => image.decode());
+  expect(await note.evaluate((image: HTMLImageElement) => new URL(image.src).origin)).toBe(server.url.origin);
   expect(httpFrameRequests).toBe(0);
 });
 
@@ -510,9 +523,10 @@ test("PDF original links the exact Find occurrence and keeps missing matches rec
 });
 
 // The default headless shell lacks Chromium's native PDF extension. Run with
-// CYBERDECK_PDF_BROWSER_CHANNEL=chromium and the full Playwright browser.
-if (process.env.CYBERDECK_PDF_BROWSER_CHANNEL === "chromium") {
-  test("PDF detached browser viewer restores the selection and owns its later navigation", async () => {
+// CYBERDECK_PDF_BROWSER_CHANNEL=chromium, firefox or webkit.
+if (channel === "chromium" || channel === "firefox" || channel === "webkit") {
+  test(channel === "webkit" ? "PDF detached WebKit plug-in receives the selection independently" :
+    "PDF detached browser viewer restores the selection and owns its later navigation", async () => {
     await go("/private.pdf", {node:"peer-a", original:"1", page:"2", zoom:"125"});
     const expected = "private.pdf · Page 2 of 3 · Original PDF · Peer A · Cyberdeck";
     await title(expected);
@@ -524,29 +538,43 @@ if (process.env.CYBERDECK_PDF_BROWSER_CHANNEL === "chromium") {
     try {
       await tab.waitForURL(/^blob:.*#page=2&zoom=125$/);
       expect(await tab.evaluate(() => !!opener)).toBe(false);
-      const extension = () => tab.frames().find(f => f.url().startsWith("chrome-extension://"));
-      const viewer = extension() || await tab.waitForEvent("framenavigated", {
-        predicate: frame => frame.url().startsWith("chrome-extension://"), timeout:8000,
-      });
-      const toolbar = viewer.locator("viewer-toolbar");
-      const number = toolbar.locator("viewer-page-selector input");
-      await viewer.waitForFunction(() => {
-        const bar = document.querySelector("pdf-viewer")?.shadowRoot?.querySelector("viewer-toolbar")?.shadowRoot;
-        return bar?.querySelector("viewer-page-selector")?.shadowRoot?.querySelector("input")?.value === "2"
-          && bar.querySelector("input")?.value === "125%";
-      }, null, {timeout:8000});
-      expect(await number.inputValue()).toBe("2");
-      await number.fill("3");
-      await number.press("Enter");
-      await number.blur();
+      let checkViewer: () => Promise<void>;
+      if (channel === "webkit") {
+        // WebKit exposes its PDF plug-in, but not its native page controls.
+        const plugin = tab.locator('embed[type="application/pdf"]');
+        checkViewer = async () => {
+          await plugin.waitFor({ state: "attached" });
+          expect(await plugin.getAttribute("src")).toBe(tab.url());
+          expect(await tab.evaluate(() => document.contentType)).toBe("application/pdf");
+        };
+      } else {
+        const viewer = channel === "firefox" ? tab.mainFrame() :
+          tab.frames().find(f => f.url().startsWith("chrome-extension://")) ||
+          await tab.waitForEvent("framenavigated", {
+            predicate: frame => frame.url().startsWith("chrome-extension://"), timeout:12000,
+          });
+        const number = viewer.locator(channel === "firefox" ? "#pageNumber" : "viewer-toolbar viewer-page-selector input");
+        await viewer.waitForFunction(firefox => {
+          if (firefox) return document.querySelector<HTMLInputElement>("#pageNumber")?.value === "2"
+            && document.querySelector<HTMLSelectElement>("#scaleSelect")?.value === "1.25";
+          const bar = document.querySelector("pdf-viewer")?.shadowRoot?.querySelector("viewer-toolbar")?.shadowRoot;
+          return bar?.querySelector("viewer-page-selector")?.shadowRoot?.querySelector("input")?.value === "2"
+            && bar.querySelector("input")?.value === "125%";
+        }, channel === "firefox", {timeout:12000});
+        await number.fill("3");
+        await number.press("Enter");
+        await number.blur();
+        checkViewer = async () => { expect(await number.inputValue()).toBe("3"); };
+      }
+      await checkViewer();
       await page.getByTestId("nav-controls").click();
       await title("Controls · Cyberdeck");
-      expect(await number.inputValue()).toBe("3");
+      await checkViewer();
       await page.goBack();
       await title(expected);
       expect(page.url()).toBe(selected);
       expect(await page.evaluate(() => history.length)).toBe(length + 1);
-      expect(await number.inputValue()).toBe("3");
+      await checkViewer();
       expect(requests).toHaveLength(1);
       expect(requests[0].node).toBe("peer-a");
       expect(requests[0].authorization).toBe("Bearer fixture-token");

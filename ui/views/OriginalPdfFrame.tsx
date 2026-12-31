@@ -7,6 +7,14 @@ import { readRoute, routeHash, writeRoute } from "../lib/navigation";
 
 declare const __ORIGINAL_PDF_MARKUP__: string;
 
+// Firefox resolves CSP 'self' against about:srcdoc here. Explicitly name
+// the dashboard's own packaged assets without allowing inline or remote
+// scripts. Keep the iframe local even on portals that deny HTTP framing.
+const viewerMarkup = __ORIGINAL_PDF_MARKUP__.replace(
+  /<meta\s+http-equiv="Content-Security-Policy"[^>]*>/i,
+  policy => policy.replaceAll("'self'", `'self' ${location.origin}/assets/`),
+);
+
 type ViewerApplication = {
   initializedPromise: Promise<void>;
   pdfViewer: PDFViewer;
@@ -160,7 +168,11 @@ export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
       if (!child || child !== frame.contentWindow || !frame.contentDocument || child.document !== frame.contentDocument || child.location.href !== "about:srcdoc") return;
       app = child.PDFViewerApplication;
       const assets = "/assets/pdfjs-" + version;
+      // Resolve annotation icons beside the pinned viewer, not at /images/
+      // relative to the dashboard that owns the srcdoc document.
+      const style = child.document.querySelector<HTMLLinkElement>('link[href$="/viewer.css"]')!;
       child.PDFViewerApplicationOptions.setAll({
+        imageResourcesPath: new URL("images/", style.href).href,
         defaultUrl:"", disableHistory:true, disablePreferences:true, enableScripting:false, viewOnLoad:1,
         sidebarViewOnLoad:0, scrollModeOnLoad:0, spreadModeOnLoad:0, enableMerge:false, enableSplitMerge:false,
         enableAltTextModelDownload:false,
@@ -231,6 +243,6 @@ export function OriginalPdfFrame({ source, name, onStatus, ...view }: View & {
     return () => { controller.abort(); clearTimeout(bootTimeout); cancelAnimationFrame(scheduled); restore.current = () => {}; };
   }, [source, name, onStatus]);
   useLayoutEffect(() => { restore.current(); }, [view.visible, view.page, view.zoom, view.rotation, view.params]);
-  return <iframe ref={iframe} data-cyberdeck-pdf-viewer title={name} srcDoc={__ORIGINAL_PDF_MARKUP__}
+  return <iframe ref={iframe} data-cyberdeck-pdf-viewer title={name} srcDoc={viewerMarkup}
     className="min-h-0 w-full flex-1 border-0" />;
 }
