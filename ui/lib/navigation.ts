@@ -220,17 +220,25 @@ export function serviceHash(row: { host: string; service: string; type: string }
   return routeHash("services", { host: row.host, svc: row.service, type: row.type });
 }
 
+// Older web views cannot inspect the previous NavigationHistoryEntry. Mark
+// the boundary once, including native fragment links. Store no URL or token.
+let parsedDashboard = false;
 export function parseHash(): Route {
   const route = readRoute();
   const canonical = routeHash(route.view, route.params);
-  if (location.hash !== canonical) history.replaceState(history.state, "", canonical);
+  const mark = !("navigation" in window) && typeof history.state?.cyberdeckBack !== "boolean";
+  if (mark || location.hash !== canonical) {
+    history.replaceState(mark ? { ...history.state, cyberdeckBack: parsedDashboard } : history.state, "", canonical);
+  }
+  parsedDashboard = true;
   return route;
 }
 
 export function writeRoute(view: string, params: URLSearchParams | Record<string, string>, mode: "push" | "replace" = "push") {
   const route = readRoute(routeHash(view, params)), hash = routeHash(route.view, route.params);
   if (location.hash === hash) return;
-  history[mode === "replace" ? "replaceState" : "pushState"](null, "", hash);
+  if (mode === "replace") history.replaceState(history.state, "", hash);
+  else history.pushState(null, "", hash);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 

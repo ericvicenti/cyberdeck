@@ -22,7 +22,7 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     if (path.endsWith("/fs/list")) return Response.json({ path: "/", parent: null, home: "/", entries: [], users: {}, groups: {} });
     return Response.json({ error: "Fixture endpoint unavailable" }, { status: 404 });
   }
-  const file = Bun.file(join(import.meta.dir, "../dist/ui", path === "/" ? "index.html" : path));
+  const file = Bun.file(join(process.env.CYBERDECK_TEST_UI || join(import.meta.dir, "../dist/ui"), path === "/" ? "index.html" : path));
   return await file.exists() ? new Response(file) : new Response("Not found", { status: 404 });
 } });
 let browser: Browser, page: Page;
@@ -35,7 +35,11 @@ beforeEach(async () => {
   page.on("pageerror",error=>errors.push(error.message));
   await page.route("**/*", route => route.request().url().startsWith(server.url.toString()) || /^(blob:|data:)/.test(route.request().url()) ? route.continue() : route.abort());
   await page.goto(`${server.url}#/applications`);
-  await page.evaluate(async ({game, bytes}) => {
+  await cacheRom(game, "navigation.nes", "navigation-fixture", [...playerTestRom()]);
+});
+
+async function cacheRom(item: typeof game, name: string, digest: string, bytes: number[]) {
+  await page.evaluate(async ({game, name, digest, bytes}) => {
     const db = await new Promise<IDBDatabase>((resolve,reject)=>{
       const request=indexedDB.open("cyberdeck-vault-player-v1",1);
       request.onupgradeneeded=()=>{request.result.createObjectStore("roms",{keyPath:"id"});request.result.createObjectStore("states",{keyPath:"id"});};
@@ -43,11 +47,11 @@ beforeEach(async () => {
     });
     await new Promise<void>((resolve,reject)=>{
       const tx=db.transaction("roms","readwrite");
-      tx.objectStore("roms").put({id:game.id,game,name:"navigation.nes",digest:"navigation-fixture",file:new Blob([new Uint8Array(bytes)]),addedAt:1});
+      tx.objectStore("roms").put({id:game.id,game,name,digest,file:new Blob([new Uint8Array(bytes)]),addedAt:1});
       tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
     }); db.close();
-  },{game,bytes:[...playerTestRom()]});
-});
+  }, {game:item, name, digest, bytes});
+}
 afterAll(async()=>{await browser?.close();server.stop(true);});
 async function start() {
   await page.evaluate(hash=>location.hash=hash,detail);
@@ -118,3 +122,67 @@ test("Vault resumes from its shelf without starting twice and releases its playe
   expect(await page.locator(".vault-player-frame").count()).toBe(0);
   expect(await page.evaluate(()=>document.documentElement.hasAttribute("data-vault-playing"))).toBe(false);
 },30000);
+
+test("native N64 kiosk handoff survives an in-flight view change and history never replays launch", async () => {
+  // All game requests are intercepted in this page. The stub only knows one
+  // existing local item. No native process, import, download or real ROM.
+  const native = { ...game, id: "64", system: "N64", title: "Kiosk fixture" };
+  const link = "#/applications?app=vimm&game=64&system=N64";
+  const commands: string[] = [];
+  let running: {id:string} | null = null;
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.addInitScript(() => {
+    window.__cyberdeckInputBridge = async () => {};
+    localStorage.setItem("cyberdeck-token", "kiosk-fixture");
+  });
+  await page.route("**/api/vimm/catalog?*", r => r.fulfill({ json: { games:[native], page:1, pages:1 } }));
+  await page.route("**/api/games**", async r => {
+    const req = r.request(), path = new URL(req.url()).pathname;
+    if (req.method() !== "GET") commands.push(req.method() + " " + path);
+    if (req.headers().authorization !== "Bearer kiosk-fixture") return r.fulfill({status:401, json:{}});
+    if (path === "/api/games") return r.fulfill({json:{
+      available:true, systems:[{id:"n64", core:true}], running,
+      games:[{id:"local-item", system:"n64", file:"vault-fixture.z64"}],
+    }});
+    if (path === "/api/games/local-item/launch") {
+      started.resolve();
+      await release.promise;
+      running = { id:"local-item" };
+    } else if (path !== "/api/games/status") return r.abort();
+    return r.fulfill({json:{running}});
+  });
+  await cacheRom(native, "fixture.z64", "fixture", []);
+  await page.goto(`${server.url}?kiosk=fixture${link}`);
+  const play = page.getByRole("button", { name:"Play", exact:true });
+  await play.waitFor();
+  await page.reload();
+  await play.waitFor();
+  expect(commands).toEqual([]);
+  const initial = page.url(), length = await page.evaluate(() => history.length);
+  await play.click();
+  await started.promise;
+  await page.evaluate(() => location.hash = "#/files?node=fixture-peer");
+  await page.getByTestId("files-table").waitFor();
+  release.resolve();
+  const status = page.locator(".vault-native-launch [role=status]");
+  await status.filter({hasText:"Playing"}).waitFor({state:"attached"});
+  expect(await status.isVisible()).toBe(false);
+  expect(await page.title()).toContain("Files · Fixture peer");
+  await page.goBack();
+  await status.waitFor();
+  await title("Kiosk fixture · The Vault · Cyberdeck");
+  expect(page.url()).toBe(initial);
+  await page.goForward();
+  await page.getByTestId("files-table").waitFor();
+  await page.goBack();
+  await status.waitFor();
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  // A different owner taking the seat must only dismiss the old player's UI.
+  running = { id:"another-game" };
+  await play.waitFor();
+  expect(page.url()).toBe(initial);
+  expect(commands).toEqual(["POST /api/games/local-item/launch"]);
+  expect(requests.some(r => r.includes("download") || !r.startsWith("GET "))).toBe(false);
+  expect(errors).toEqual([]);
+}, 30000);

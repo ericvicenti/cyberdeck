@@ -17,6 +17,7 @@ const html = (body: string) =>
   `<!doctype html><html><head><style>body{margin:30px;font:20px system-ui}button,input,select{font:20px system-ui;padding:16px;margin:12px}main{display:flex;flex-direction:column;align-items:start}iframe{width:700px;height:320px}#scroller{height:150px;width:600px;overflow:auto}#long{height:1500px}</style></head><body>${body}</body></html>`;
 const server = Bun.serve({
   port: 0,
+  hostname: "127.0.0.1",
   fetch(req) {
     const path = new URL(req.url).pathname;
     if (path === "/child")
@@ -67,8 +68,9 @@ afterAll(async () => {
   await browser?.close();
   server.stop(true);
 });
+let visit = 0;
 async function fresh() {
-  await page.goto(`http://127.0.0.1:${server.port}`);
+  await page.goto(`http://127.0.0.1:${server.port}/?case=${++visit}`);
   await page.waitForFunction(() => !!window.__cyberdeckTV);
 }
 async function focused() {
@@ -98,27 +100,47 @@ test("arrows choose spatial neighbors; Enter/Space activate once; hidden and dis
   await page.keyboard.press("Space");
   expect(await page.getAttribute("body", "data-clicked")).toBe("yes");
 });
-// Pre-existing on the enuc build this test came from (snapshot/enuc-20261019): since the 2026-10-17 native-keyboard
-// patch a physical Enter in a text field belongs to the field (input-mode "keyboard"), so it no longer opens the
-// on-screen keyboard; only a controller's Select does. The test still drives it with the keyboard. Rewrite it with
-// the virtual pad (see the gamepad test below) when the TV runtime is next touched.
-test.skip("on-screen keyboard accepts text, restores focus, and Escape cancels edits", async () => {
+async function pressButton(index: number) {
+  // Sample each transition in a separate animation frame, like a real pad.
+  await page.evaluate(async index => {
+    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const pad = (window as any).testPad ??= {
+      id: "Navigation pad", index: 0, mapping: "standard", connected: true,
+      axes: [0, 0], buttons: Array.from({ length: 16 }, () => ({ pressed: false, value: 0 })),
+    };
+    await frame();
+    pad.buttons[index] = { pressed: true, value: 1 };
+    await frame();
+    pad.buttons[index] = { pressed: false, value: 0 };
+    await frame();
+  }, index);
+}
+
+test("controller keyboard commits once and Back cancels edits without leaving the page", async () => {
   await fresh();
   await focus("text");
+  const start = await page.evaluate(() => history.length);
   await page.keyboard.press("Enter");
-  expect(await page.getByRole("dialog").count()).toBe(1);
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("Enter");
+  expect(await page.getByRole("dialog").count()).toBe(0);
+  const { activate, right, back } = defaults().bindings;
+  await pressButton(activate!.index);
+  await page.getByRole("dialog").waitFor();
+  await pressButton(activate!.index);
+  await pressButton(right!.index);
+  await page.waitForFunction(() => document.activeElement?.textContent === "2");
+  await pressButton(activate!.index);
   await page.getByRole("button", { name: "Done", exact: true }).focus();
-  await page.keyboard.press("Enter");
+  await pressButton(activate!.index);
+  await page.waitForFunction(() => document.activeElement?.id === "text");
+  expect(await page.inputValue("#text")).toBe("12");
+  await pressButton(activate!.index);
+  await page.getByRole("dialog").waitFor();
+  await pressButton(activate!.index);
+  await pressButton(back!.index);
+  await page.getByRole("dialog").waitFor({ state: "detached" });
   expect(await page.inputValue("#text")).toBe("12");
   expect(await focused()).toBe("text");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
-  expect(await page.inputValue("#text")).toBe("12");
-  expect(await page.getByRole("dialog").count()).toBe(0);
+  expect(await page.evaluate(() => history.length)).toBe(start);
 });
 test("native selects and sliders are editable without a mouse", async () => {
   await fresh();
@@ -243,11 +265,16 @@ test("Back leaves an application, then its listing, without reopening the app", 
     await page.evaluate((hash) => (location.hash = hash), hash);
     await page.waitForTimeout(150);
   }
-  await page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  const count = await page.evaluate(() => history.length);
+  await pressButton(defaults().bindings.back!.index);
   await page.waitForFunction(() => location.hash === "#/applications");
-  await page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  await pressButton(defaults().bindings.back!.index);
   await page.waitForFunction(() => location.hash === "#/fleet");
-  expect(new URL(page.url()).hash).toBe("#/fleet");
+  expect(await page.evaluate(() => history.length)).toBe(count);
+  await page.goForward();
+  expect(new URL(page.url()).hash).toBe("#/applications");
+  await page.goForward();
+  expect(new URL(page.url()).hash).toBe("#/applications?app=afterglow");
 });
 
 test("the loopback kiosk pairs iPads to its fleet address, never to their own loopback", async () => {

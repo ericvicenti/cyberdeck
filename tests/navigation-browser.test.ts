@@ -174,6 +174,52 @@ test("node links ignore stale storage, restore in new tabs, traverse browser his
   expect(await page.evaluate(()=>localStorage.getItem("cyberdeck-active-node"))).toBe(null);
 });
 
+for (const legacy of [false, true]) test("controller Back follows browser history across coalesced filters, machine changes and Forward" + (legacy ? " without the Navigation API" : ""), async () => {
+  if (legacy) await page.addInitScript(() => { delete (window as any).navigation; });
+  await go("files?node=peer-a&path=%2Fhome%2Ftest");
+  await page.getByTestId("files-table").waitFor();
+  expect(await page.evaluate(() => "navigation" in window)).toBe(!legacy);
+  const initial = page.url(), before = await page.evaluate(() => history.length);
+  const filter = page.getByTestId("files-filter");
+  await filter.pressSequentially("alpha");
+  const filtered = page.url();
+  await page.getByTestId("files-node").selectOption("peer-b");
+  await title("~ · Files · Peer B · Cyberdeck");
+  const other = page.url();
+  expect(await page.evaluate(() => history.length)).toBe(before + 2);
+  const back = () => page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  await back();
+  await page.waitForURL(filtered);
+  expect(await page.getByTestId("files-node").inputValue()).toBe("peer-a");
+  expect(await filter.inputValue()).toBe("alpha");
+  await back();
+  await page.waitForURL(initial);
+  expect(await filter.inputValue()).toBe("");
+  expect(await page.evaluate(() => history.length)).toBe(before + 2);
+  await page.goForward();
+  await page.waitForURL(filtered);
+  await page.goForward();
+  await page.waitForURL(other);
+  await page.goBack();
+  await back();
+  await page.waitForURL(initial);
+  expect(await page.evaluate(() => history.length)).toBe(before + 2);
+});
+
+test("controller Back from a fresh application link keeps the selected node and stays inside the dashboard", async () => {
+  await go("controls");
+  await go("applications?app=missing&node=peer-a");
+  await title("Application not found · Cyberdeck");
+  const before = await page.evaluate(() => history.length);
+  await page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  await page.waitForFunction(() => location.hash === "#/applications?node=peer-a");
+  await title("Applications · Peer A · Cyberdeck");
+  await page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  await title("Home · Cyberdeck");
+  expect(await hash()).toBe("#/fleet");
+  expect(await page.evaluate(() => history.length)).toBe(before);
+});
+
 test("canonical aliases and repeated navigation replace or deduplicate, not add entries", async () => {
   await go("services?service=worker&host=Test"); await title("Service not found · Services · Cyberdeck");
   expect(await param("service")).toBe(null); expect(await param("svc")).toBe("worker");

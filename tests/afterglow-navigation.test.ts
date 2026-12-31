@@ -161,6 +161,26 @@ test("child navigation adds one outer entry and Back/Forward keeps the iframe al
   expect(await frame.evaluate(() => (window as Window & { fixtureIdentity?: string }).fixtureIdentity)).toBe("same-document");
 });
 
+test("controller Back restores the previous Afterglow route and keeps Forward and the same player frame", async () => {
+  await page.goto(outerUrl(nestedRoute));
+  const frame = afterglow();
+  await frame.locator("#route").waitFor();
+  const identity = await frame.locator("body").elementHandle();
+  const length = await page.evaluate(() => history.length);
+  await frame.getByRole("button", { name: "Series" }).click();
+  await page.waitForURL(outerUrl("series"));
+  await page.evaluate(() => window.__cyberdeckTV.dispatch("back"));
+  await page.waitForURL(outerUrl(nestedRoute));
+  await frame.getByRole("heading", { name: "Example Show · Season 2 · Episode 2" }).waitFor();
+  await page.waitForFunction(() => document.title === "Example Show · Season 2 · Episode 2 · Afterglow · Cyberdeck");
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+  await page.goForward();
+  await frame.getByRole("heading", { name: "Series" }).waitFor();
+  await page.waitForFunction(() => document.title === "Series · Afterglow · Cyberdeck");
+  expect(await identity!.evaluate(el => el === document.body)).toBe(true);
+  expect(await page.evaluate(() => history.length)).toBe(length + 1);
+});
+
 test("episode and player routes are history-only and never trigger an action", async () => {
   await page.goto(outerUrl(nestedRoute));
   await afterglow().getByRole("button", { name: "Episode 1" }).click();

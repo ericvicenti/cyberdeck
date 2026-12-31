@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import { attachInputBridge } from "../desktop/input-bridge";
 import { chromium, type Browser, type Page } from "playwright";
 
 const ui = process.env.CYBERDECK_TEST_UI || join(import.meta.dir, "../dist/ui");
@@ -70,6 +71,49 @@ test("generic child direct links, canonical defaults, reload and new tabs", asyn
   const other = await browser.newPage();
   try { await other.goto(page.url()); await other.waitForFunction(() => document.title === 'Detail · Fixture · Cyberdeck'); expect(await other.frameLocator('iframe[title="Fixture"]').locator('#route').textContent()).toBe('/detail?q=A%20%26%20B%3F#section'); } finally { await other.close(); }
 });
+
+test("kiosk Back inside a focused path-based app uses only the parent history", async () => {
+  const bundle = await Bun.build({ entrypoints:["desktop/input-entry.ts"], target:"browser", format:"iife" });
+  expect(bundle.success).toBe(true);
+  await attachInputBridge(page.context(), {origin:parentOrigin, load:async () => null, save:async () => {}});
+  await page.context().addInitScript({content:await bundle.outputs[0].text()});
+  await page.goto(url("/library"));
+  await settled("/library");
+  const first = page.url(), identity = await frame().evaluate(() => (window as any).identity);
+  const count = await page.evaluate(() => history.length);
+  await view().locator("#next").click();
+  await settled("/detail?id=two%20%26%20three#part", "Detail");
+  const detail = page.url();
+  await view().locator("#replace").click();
+  await settled("/library?tab=saved");
+  const saved = page.url();
+  expect(saved).not.toBe(detail);
+  const back = () => page.evaluate(() => window.__cyberdeckInputBridge!("dispatch", {action:"back"}));
+  expect(await page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+  // The child cannot send a controller action to the dashboard.
+  expect(await frame().evaluate(async () => {
+    try { await window.__cyberdeckInputBridge!("dispatch", {action:"back"}); return true; }
+    catch { return false; }
+  })).toBe(false);
+  // A local overlay takes precedence over navigation.
+  await frame().evaluate(() => {
+    const dialog = document.createElement("dialog");
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+  await back();
+  await view().locator("dialog[open]").waitFor({state:"hidden"});
+  expect(page.url()).toBe(saved);
+  await view().locator("#replace").focus();
+  await back();
+  await page.waitForURL(first, {timeout:5000});
+  await settled("/library");
+  await page.goForward();
+  await settled("/library?tab=saved");
+  expect(page.url()).toBe(saved);
+  expect(await page.evaluate(() => history.length)).toBe(count + 1);
+  expect(await frame().evaluate(() => (window as any).identity)).toBe(identity);
+}, 30000);
 
 test("one history owner: pushes, replace, no-op, Back/Forward preserve child document", async () => {
   await page.goto(url('/library')); await settled('/library');

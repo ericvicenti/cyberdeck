@@ -45,7 +45,7 @@ export async function attachInputBridge(
   };
   const invoke = async (frame: Frame, method: string, args: unknown[] = []) => {
     try {
-      await frame.evaluate(
+      return await frame.evaluate(
         ({ method, args }) => window.__cyberdeckTV?.[method]?.(...args),
         { method, args },
       );
@@ -117,7 +117,34 @@ export async function attachInputBridge(
         command === "dispatch" &&
         ACTIONS.some((a) => a.id === data?.action)
       ) {
-        await invoke(await target(page), "dispatch", [data.action]);
+        const focused = await target(page);
+        // Only a controller press from the trusted dashboard can fall back
+        // to its history. A child can consume Back, never request a URL.
+        if (data.action === "back" && trusted(frame) && focused.parentFrame() === frame) {
+          const element = await focused.frameElement().catch(() => null);
+          if (!element) return;
+          try {
+            const owner = await element.evaluate((el, origin) =>
+              el instanceof HTMLIFrameElement && el === document.activeElement &&
+              el.hasAttribute("data-tv-autofocus") && !el.closest("[hidden],[inert]") &&
+              new URL(el.src).origin === origin &&
+              location.hash.startsWith("#/applications?") &&
+              new URLSearchParams(location.hash.split("?")[1]).has("route")
+                ? location.href : null, new URL(focused.url()).origin);
+            if (owner) {
+              const result = await invoke(focused, "dispatch", ["back", true]);
+              if (result === "parentBack") await element.evaluate((el, owner) => {
+                if (location.href === owner && document.activeElement === el)
+                  window.__cyberdeckTV?.dispatch("back");
+              }, owner);
+              return;
+            }
+          } catch {
+            // A route change can detach the focused frame during dispatch.
+            return;
+          } finally { await element.dispose(); }
+        }
+        await invoke(focused, "dispatch", [data.action]);
       } else if (
         command === "scroll" &&
         Number.isFinite(data?.x) &&

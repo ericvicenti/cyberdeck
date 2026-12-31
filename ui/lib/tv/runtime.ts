@@ -54,10 +54,7 @@ export function installTVInput(
   const drivers = new Map<number, PadDriver>(),
     driver = { reset: () => drivers.forEach((d) => d.reset()) },
     listeners = new Set<() => void>(),
-    history = new Map<string, HTMLElement>();
-  let route = location.href,
-    restoringRoute = false;
-  const routeStack: string[] = [];
+    focusHistory = new Map<string, HTMLElement>();
   const bridge = options.bridge;
   const emit = () => {
     for (const fn of listeners) fn();
@@ -146,7 +143,7 @@ export function installTVInput(
     });
     lastFocus = el;
     lastBox = el.getBoundingClientRect();
-    history.set(route, el);
+    focusHistory.set(location.hash, el);
     // An embedded app is a container, not a stop: step straight into it.
     if (el instanceof HTMLIFrameElement) void bridge?.("enterFrame");
   };
@@ -164,7 +161,7 @@ export function installTVInput(
     if (el && el !== document.body && !el.closest("[data-tv-decoration]")) {
       lastFocus = el;
       lastBox = el.getBoundingClientRect();
-      history.set(route, el);
+      focusHistory.set(location.hash, el);
     }
   };
   const getCurrent = () => {
@@ -542,7 +539,7 @@ export function installTVInput(
         }),
       );
   }
-  function back() {
+  function back(parentOwnsHistory = false) {
     if (document.documentElement.hasAttribute("data-vault-playing")) {
       window.dispatchEvent(new Event("vault-player-exit"));
       return;
@@ -591,13 +588,17 @@ export function installTVInput(
       focus(details.querySelector("summary"));
       return;
     }
-    // Afterglow's search is a panel, not a dialog; close it before leaving.
+    // Close the transient Afterglow search panel before following history.
     const search =
-      location.port === "13031" ? document.querySelector("#search-bar") : null;
+      location.port === "13031" || (parentOwnsHistory && "afterglowNavigation" in window)
+        ? document.querySelector("#search-bar") : null;
     if (search && isVisible(search)) {
       document.querySelector<HTMLElement>("#search-close")?.click();
       return;
     }
+    // A focused app can dismiss its own transient controls. Its parent
+    // alone can traverse a route, even when the child has a fragment.
+    if (parentOwnsHistory) return "parentBack";
     // Afterglow's own TV handler consumes Escape even at its home screen.
     if (
       window !== window.top &&
@@ -642,28 +643,38 @@ export function installTVInput(
       void bridge("home");
       return;
     }
-    if (location.hash.startsWith("#/applications?")) {
-      restoringRoute = true;
-      while (
-        routeStack.length &&
-        new URL(routeStack.at(-1)!).hash.startsWith("#/applications?")
-      )
-        routeStack.pop();
-      if (
-        routeStack.length &&
-        new URL(routeStack.at(-1)!).hash === "#/applications"
-      )
-        routeStack.pop();
-      location.hash = "#/applications";
-      return;
-    }
-    if (location.hash && location.hash !== "#/fleet") {
-      if (location.hash.startsWith("#/")) {
-        restoringRoute = true;
-        location.hash = routeStack.length
-          ? new URL(routeStack.pop()!).hash
+    if (location.hash.startsWith("#/")) {
+      // Only traverse another route in this dashboard. A fresh link may have
+      // an unrelated document behind it, even one on the very same origin.
+      const navigation = (window as Window & { navigation?: {
+        currentEntry: NavigationHistoryEntry | null;
+        entries(): NavigationHistoryEntry[];
+      } }).navigation;
+      const prior = navigation?.currentEntry && navigation.entries()[navigation.currentEntry.index - 1];
+      const url = prior?.sameDocument && prior.url ? new URL(prior.url) : null;
+      const canGoBack = navigation
+        ? url && url.origin === location.origin && url.pathname === location.pathname &&
+          url.search === location.search && url.hash.startsWith("#/")
+        : history.state?.cyberdeckBack === true;
+      if (canGoBack) {
+        history.back();
+        return;
+      }
+      // At the first entry, retreat to the owning list and then Home in
+      // place. Pushing the list here would trap Back in an app/list loop.
+      if (location.hash !== "#/fleet") {
+        const [path, query] = location.hash.split("?", 2);
+        const params = new URLSearchParams(query);
+        const node = params.get("node");
+        const target = path === "#/applications" && (params.has("app") || params.has("panel"))
+          ? "#/applications" + (node ? "?" + new URLSearchParams({ node }) : "")
           : "#/fleet";
-      } else if (window.history.length > 1) window.history.back();
+        history.replaceState({ cyberdeckBack: false }, "", target);
+        window.dispatchEvent(new HashChangeEvent("hashchange"));
+        return;
+      }
+    } else if (location.hash) {
+      if (history.length > 1) history.back();
       else void bridge?.("home");
       return;
     }
@@ -671,7 +682,7 @@ export function installTVInput(
       document.querySelector('[data-testid="nav-applications"]') ?? first(),
     );
   }
-  function dispatch(action: Action) {
+  function dispatch(action: Action, parentOwnsHistory = false) {
     if (disposed) return;
     turnOn();
     if (["up", "down", "left", "right"].includes(action)) {
@@ -683,8 +694,7 @@ export function installTVInput(
         activate();
         break;
       case "back":
-        back();
-        break;
+        return back(parentOwnsHistory);
       case "keyboard":
         keyboard();
         break;
@@ -793,18 +803,12 @@ export function installTVInput(
   };
   document.addEventListener("focusin", onFocus);
   const onHash = () => {
-    if (!restoringRoute) {
-      routeStack.push(route);
-      if (routeStack.length > 50) routeStack.shift();
-    }
-    restoringRoute = false;
-    route = location.href;
     rangeEdit = null;
     if (overlay) closeOverlay();
     setTimeout(() => {
       if (active) {
         const all = candidates(),
-          old = history.get(route);
+          old = focusHistory.get(location.hash);
         const restored = old?.isConnected
           ? old
           : all.find(
