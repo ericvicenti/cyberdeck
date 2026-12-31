@@ -68,7 +68,7 @@ credentials should not be replayed from a link.
 | `applications?app=soniq` / Soniq | studio track/scene/bar/step, steps/piano editor, library query/category/source/offset, project and export dialogs | Clipper's Studio cooperates with the retained frame for track/scene/bar/step, editor mode, library visibility/query/category/source/page/sample, and the Projects dialog/selected snapshot. Direct links, reload, new tabs, Back/Forward and truthful errors/titles are covered. Links select snapshots without loading them; only Load selected snapshot changes the project. Project list loading, denied/unavailable reads, retry and late-response isolation are covered. A real AudioContext with a verified silent sink survives dialog/history/primary-view changes. External project changes retain selected IDs with honest errors; delayed load/import completions cannot reset a later selection or navigation round trip. Invalid-link recovery uses parent history and retains the same iframe. Piano-roll octave 0–8 now restores through canonical links, reload and history; the default 4 is omitted. Nondefault visible ranges name the title, and switching editors retains the selected range without changing notes or audio ownership. Starlight's separate older prototype is preserved. |
 | `applications?app=afterglow` / AfterglowFrame + BoticalMedia/public/navigation.js | child route, season/episode, search/filter, person dialog, music and YouTube state | Credit roles restore on person pages and in the private person dialog. Watch links identify a file by full or short ID and file index. Library links preserve tab, filter, page and show season. Opening a paused, incomplete file waits for explicit resume. Rapid child selections and encoded Unicode search routes are covered. The bridge retains exact origin+source, parent-only history, route restoration, stable iframe, title cleanup. Browser regressions now prove document/timer continuity across primary views, other apps and node changes, plus hidden-message isolation and route/title restoration. A pending parent route rejects stale child acknowledgements. Aliases replace the current entry. An invalid watch route leaves the player untouched and offers a link to the Library. No production media is played by these checks. |
 | `applications?app=vimm` / Vault | tabs, system, query, letter, page; selected retro title modal | Covered. `game=<catalog-id>` restores a detail from its shelf/catalog/list context on fresh open, reload and history without starting playback. Invalid tab/system/query/letter/page/game values normalize; missing IDs retain an honest error/title. My list and ready-to-play metadata remain browser-local by design. |
-| VaultPlayer / vault download and storage | running emulator, ROM cache, save state, native N64 handoff, pause menu | Play retains the selected game detail URL, while fresh links and reloads show details without starting or downloading a game. The owner survives app, primary-view, node and screen-remote navigation. Hidden games leave the modal top layer, release keyboard/controller handlers and cannot steal focus or titles. Resume returns to the existing core; explicit Save & exit completes it. Real NES homebrew fixtures prove continuity and responsive save/exit. Native N64/gamepad hardware remains unverified. |
+| VaultPlayer / vault download and storage | running emulator, ROM cache, save state, native N64 handoff, pause menu | Play retains the selected game detail URL, while fresh links and reloads show details without starting or downloading a game. The owner survives app, primary-view, node and screen-remote navigation. Hidden games leave the modal top layer, release keyboard/controller handlers and cannot steal focus or titles. Resume returns to the existing core; explicit Save & exit completes it. Real NES homebrew fixtures prove continuity and responsive save/exit. An isolated RetroArch run on Enuc verified the native N64 handoff. Physical controls and the live display still need a device check. |
 | SteamVault / Steam | selected game, PC tab, query; native install/game/session/cloud-save decisions | `steam=<id>` detail added, resolves from serving-node library, restores without Play. Game/cloud decision/quit remain runtime/confirmation actions. Selected PC-game links now show loading, denied/unavailable reads, unsupported machines and missing-game states with matching titles. Retry preserves history; overlapping polls cannot replace a newer read or trigger a stale lock. Keep background Steam/client/kiosk alive. |
 | GamesSection / Games | installed native games and import form | Part of Applications. Play/import are actions; no automatic execution from links. |
 | CaseworkConsole | selected device, events, camera/media/QR, calls, native scene actions | Selected device is covered by `device=<id>`, including canonical default, reload/history, missing-device error/title and no action replay. Visited consoles retain their socket, calls and previews across apps, primary views, node URLs and history; lock tears them down. `media=<stored-name>` fetches only an existing authenticated upload: fresh open, reload and history never capture, upload or autoplay. Invalid, missing and denied previews have matching errors/titles. Tests use synthetic devices/tracks only. |
@@ -1972,15 +1972,22 @@ the input bundle it compiled at startup until its next normal launch.
 The native N64 test runs the real Vault UI against a loopback fixture. A
 delayed launch acknowledgment arrives while Files is open. Back and Forward
 keep one launch, and a change of game owner dismisses the old UI without
-stopping the new game. This covers the browser handoff. Hardware input and
-the native emulator still require device checks.
+stopping the new game. A separate check on Enuc connected this UI to
+the installed game routes and RetroArch on an isolated virtual display.
+A generated three-band N64 program kept the same start time, window and
+rendered colors through Files, Back, Forward and Back. This check excluded
+the physical display, audio and input devices.
 
 Firefox can load the original PDF reader in a portal that denies HTTP
 frames. Its local reader explicitly allows packaged assets under the
 dashboard origin and resolves annotation images beside the pinned CSS.
 Chromium and Firefox tests inspect the detached page and zoom controls.
-WebKit exposes the PDF plug-in and its address to the test. Page rendering
-and later native control changes in that plug-in remain unverified.
+Playwright WebKit exposes the PDF plug-in and its address to the test.
+A separate macOS WKWebView check rendered page 2 and used native Find to
+move to page 3. The detached view stayed there through dashboard navigation.
+The native viewer displayed identical page sizes for 100%, 125% and 175%
+links. Use the Cyberdeck reader when sharing a precise zoom level.
+The December 31 Deck report links the device checks and their fixtures.
 
 After building, run the following with the corresponding Playwright
 browsers installed. Each test uses loopback fixtures.
