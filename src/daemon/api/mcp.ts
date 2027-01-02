@@ -113,8 +113,16 @@ function spoken(brief: string, full: unknown, wantBrief: boolean, summary: Recor
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** Does `alias` answer `ssh … true` within a few seconds (BatchMode: a key, never a prompt)? */
+/** Does `alias` answer `ssh … true` within a few seconds (BatchMode: a key, never a prompt)? Kept 2 min so a second question is quick. */
+const sshSeenCache = new Map<string, { ok: boolean; at: number }>();
 async function sshAnswers(alias: string, timeoutMs = 7000): Promise<boolean> {
+  const hit = sshSeenCache.get(alias);
+  if (hit && Date.now() - hit.at < 120_000 && !process.env.CYBERDECK_SSH) return hit.ok; // a stand-in ssh (tests) is asked every time
+  const ok = await sshProbe(alias, timeoutMs);
+  sshSeenCache.set(alias, { ok, at: Date.now() });
+  return ok;
+}
+async function sshProbe(alias: string, timeoutMs: number): Promise<boolean> {
   try {
     const p = Bun.spawn([process.env.CYBERDECK_SSH || "ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", alias, "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env });
     const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeoutMs);
