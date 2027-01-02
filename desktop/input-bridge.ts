@@ -86,9 +86,14 @@ export async function attachInputBridge(
         // Fixed destinations only; apps never get the Cyberdeck bearer token.
         if (await page.evaluate(() => !!document.fullscreenElement))
           await page.evaluate(() => document.exitFullscreen());
-        await page.goto(
-          `${options.origin}/#/${command === "home" ? "fleet" : "controls"}`,
-        );
+        const hash = command === "home" ? "#/fleet" : "#/controls";
+        // Chromium adds another entry for goto(currentURL). Change just the
+        // fragment when already in the dashboard, including rapid presses.
+        if (page.url().startsWith(options.origin + "/#")) {
+          await page.evaluate(hash => { if (location.hash !== hash) location.hash = hash; }, hash);
+        } else {
+          await page.goto(options.origin + "/" + hash);
+        }
         await invoke(page.mainFrame(), "focusFirst");
         return;
       }

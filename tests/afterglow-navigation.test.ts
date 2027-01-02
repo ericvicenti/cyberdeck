@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { InputMsg } from "../src/daemon/browser";
 import { chromium, type Browser, type Page } from "playwright";
 
 const errors: string[] = [];
@@ -92,7 +93,7 @@ const parent = Bun.serve({
         ],
       });
     }
-    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test" }, nodes: [] });
+    if (path === "/api/fleet/nodes") return Response.json({ self: { nodeId: "test", name: "Test", urls: [] }, nodes: [] });
     if (path.startsWith("/api/")) return Response.json({ error: "Not part of fixture" }, { status: 404 });
     if (process.env.CYBERDECK_TEST_ASSETS) return fetch(new URL(path, process.env.CYBERDECK_TEST_ASSETS));
     const file = Bun.file(join(import.meta.dir, "../dist/ui", path === "/" ? "index.html" : path));
@@ -615,3 +616,104 @@ test("Afterglow credit filters add one history entry per role, preserving the se
   await frame.getByText(person, { exact: true }).waitFor();
   expect(await currentRoute()).toBe(person);
 });
+
+test("Screen remote shortcuts and history stay on the kiosk and retain its Afterglow player", async () => {
+  // Two different browser contexts and origins, just like a paired phone and
+  // the screen. Use the actual CDP stream, but only ever target this test page.
+  const { createBrowserStreamHandlers } = await import("../src/daemon/browser");
+  const { attachInputBridge } = await import("../desktop/input-bridge");
+  const bundle = await Bun.build({entrypoints:["desktop/input-entry.ts"], target:"browser", format:"iife"});
+  await attachInputBridge(page.context(), { origin: parent.url.origin, load: async () => null, save: async () => {} });
+  await page.context().addInitScript({content:await bundle.outputs[0].text()});
+  const kiosk = page;
+  const manager = { get: async () => ({
+    page:kiosk, context:kiosk.context(), name: "kiosk", dir: "", openedAt: 0,
+  }) };
+  const stream = createBrowserStreamHandlers(manager, "kiosk", { fixedViewport: true });
+  const commands: InputMsg[] = [];
+  const phone = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(req, server) {
+      const path = new URL(req.url).pathname;
+      if (path === "/api/kiosk/stream" && server.upgrade(req)) return;
+      if (path === "/api/audio") return Response.json({ available: true, volume: 25, muted: false });
+      return fetch(new URL(path, parent.url));
+    },
+    websocket: {
+      open(ws) { void stream.onOpen(null, ws); },
+      message(_ws, data) {
+        const command = JSON.parse(String(data));
+        commands.push(command);
+        if (command.t === "nav" && new URL(command.url).origin !== parent.url.origin) return;
+        void stream.onMessage({ data });
+      },
+      close() { void stream.onClose(); },
+    },
+  });
+  const remote = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  remote.setDefaultTimeout(8000);
+  remote.on("pageerror", error => errors.push(error.message));
+  const link = phone.url.href + "#/remote?mode=scroll";
+  const initial = outerUrl(nestedRoute), home = parent.url.href + "#/fleet";
+  const button = (name: string) => remote.getByRole("button", { name, exact: true });
+  try {
+    await page.goto(initial);
+    const player = afterglow().locator("body");
+    await afterglow().getByRole("heading", {name:"Example Show · Season 2 · Episode 2"}).waitFor();
+    await player.evaluate(el => { el.dataset.session = "original"; });
+    // The kiosk streams only every sixth painted frame.
+    await page.evaluate(() => {
+      const dot = document.createElement("div");
+      dot.style.cssText = "position:fixed;inset:0 auto auto 0;width:3px;height:3px;background:white";
+      document.body.append(dot);
+      dot.animate([{opacity:0}, {opacity:1}], {duration:500, iterations:Infinity});
+    });
+    const count = await page.evaluate(() => history.length);
+    await remote.goto(link);
+    await remote.getByText("Connected", { exact: true }).waitFor();
+    const remoteCount = await remote.evaluate(() => history.length);
+    expect(commands).toEqual([]);
+    await button("Home").click();
+    await page.waitForURL(home, {timeout:5000});
+    expect(commands[0]).toEqual({t:"nav", url:home});
+    await button("Back").click();
+    await page.waitForURL(initial, {timeout:5000});
+    await afterglow().getByRole("heading", {name:"Example Show · Season 2 · Episode 2"}).waitFor();
+    expect(await player.getAttribute("data-session")).toBe("original");
+    await button("Forward").click();
+    await page.waitForURL(home, {timeout:5000});
+    await button("Afterglow").dblclick();
+    await page.waitForURL(outerUrl("discover"), {timeout:5000});
+    await afterglow().getByRole("heading", {name:"Discover"}).waitFor();
+    await button("Afterglow").click();
+    const canvas = remote.locator("canvas");
+    await canvas.focus();
+    await remote.keyboard.press("ArrowRight");
+    await player.evaluate(el => {
+      const dialog = document.createElement("dialog");
+      dialog.textContent = "Temporary panel";
+      el.append(dialog);
+      dialog.showModal();
+    });
+    await remote.keyboard.press("Escape");
+    await afterglow().locator("dialog[open]").waitFor({state:"hidden"});
+    await button("Back").click();
+    await page.waitForURL(home, {timeout:5000});
+    await button("Forward").click();
+    await page.waitForURL(outerUrl("discover"), {timeout:5000});
+    expect(commands.filter(x => x.t === "nav").map(x => x.url)).toEqual([home, outerUrl("discover")]);
+    expect(commands.filter(x => x.t === "key").map(x => [x.type,x.key])).toEqual([
+      ["keyDown","ArrowRight"], ["keyUp","ArrowRight"], ["keyDown","Escape"], ["keyUp","Escape"],
+    ]);
+    expect(await player.getAttribute("data-session")).toBe("original");
+    expect(await page.evaluate(() => history.length)).toBe(count + 2);
+    expect(remote.url()).toBe(link);
+    expect(await remote.title()).toBe("Scroll mode · Screen remote · Cyberdeck");
+    expect(await remote.evaluate(() => history.length)).toBe(remoteCount);
+    expect(errors).toEqual([]);
+  } finally {
+    await remote.close();
+    phone.stop(true);
+  }
+}, 30000);

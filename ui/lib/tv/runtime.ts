@@ -735,6 +735,9 @@ export function installTVInput(
     }
   }
   const onKey = (e: KeyboardEvent) => {
+    // Remote canvases forward both halves of a keystroke. Consuming keydown
+    // here would navigate this dashboard and leave only keyup for the peer.
+    if (e.target instanceof HTMLCanvasElement && e.target.hasAttribute("data-remote-keyboard")) return;
     // A keyboard-focused link follows the browser's native activation path.
     // The gamepad and kiosk continue to use their scoped focus controller.
     if (!options.kiosk && e.key === "Enter" &&

@@ -108,3 +108,37 @@ test("Screen remote signed-out node links keep the requested URL at the token ga
  expect(await page.locator("canvas").count()).toBe(0);
  await page.reload();await title(page,"Locked");expect(page.url()).toBe(link);
 }),30000);
+
+test("Screen remote ignores unrelated origins and forgets the last screen on reconnect",()=>fresh(async page=>{
+  behavior="frame";
+  await page.route("**/api/fleet/nodes", route => route.fulfill({json:{
+    self:{nodeId:"serving", name:"Test kiosk", urls:["http://192.0.2.1:4877"]}, nodes:[],
+  }}));
+  await page.goto(url());
+  const connected = page.getByText("Connected",{exact:true});
+  await connected.waitFor();
+  await page.getByLabel("Live screen on Test kiosk").waitFor();
+  const shortcut = async (name: string, expected: string) => {
+    await page.getByRole("button",{name,exact:true}).click();
+    for(let n=0; !commands.length && n<100; ++n) await Bun.sleep(10);
+    expect(commands.splice(0).map(c => JSON.parse(c))).toEqual([{t:"nav", url:expected}]);
+  };
+  // These fixture sockets only record commands, and never open these URLs.
+  const state = (url: string) => {
+    for(const ws of owners) ws.send(JSON.stringify({t:"state",url}));
+  };
+  for (const address of ["https://other.example/#/fleet", "http://127.0.0.1:5001/other/#/fleet",
+      "http://127.0.0.1:5002/?private=1#/fleet", "broken"]) {
+    state(address);
+    await shortcut("Home","http://127.0.0.1:4877/#/fleet");
+  }
+  state("http://127.0.0.1:5003/#/files?path=private");
+  await shortcut("Afterglow","http://127.0.0.1:5003/#/applications?app=afterglow&route=discover");
+  const before = connections;
+  await page.getByRole("button",{name:"Reconnect"}).click();
+  for(let n=0; connections===before && n<100; ++n) await Bun.sleep(10);
+  await connected.waitFor();
+  expect(connections).toBe(before+1);
+  await shortcut("Home","http://127.0.0.1:4877/#/fleet");
+  expect(page.url()).toBe(url());
+}),30000);

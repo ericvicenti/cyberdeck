@@ -1,8 +1,8 @@
 # Cyberdeck navigation coverage
 
-Updated 2026-12-31. Open coverage is listed with each route owner.
+Updated 2027-01-02. Open coverage is listed with each route owner.
 The nightly routine and fleet deployment status live in Deck's
-`handoff/routines/cyberdeck-navigation/2026-12-31.md`.
+`handoff/routines/cyberdeck-navigation/2027-01-02.md`.
 
 ## Source and rollout status
 
@@ -1432,7 +1432,7 @@ canvas and unsent input. Connection failures own the title, and **Reconnect**
 retries at the same URL. A link that explicitly names a different node leaves
 the local screen disconnected. An expired or absent credential opens the token gate at the requested remote URL. Screen input, volume and kiosk navigation remain
 explicit user actions. The fixture opens an isolated screen stream and records
-every outgoing command. Run `bun test tests/screen-remote-navigation.test.ts`.
+outgoing commands during restoration. Run `bun test tests/screen-remote-navigation.test.ts`.
 
 Commander on Clipper accepts `compare=<tactic-id>` in recording, replay and
 workshop inspectors. It restores the receiving account's comparison selection
@@ -1998,4 +1998,31 @@ bun test tests/{afterglow-navigation,embedded-navigation,navigation-browser}.tes
 for channel in chromium firefox webkit; do
   CYBERDECK_PDF_BROWSER_CHANNEL="$channel" bun test tests/pdf-navigation.test.ts -t 'PDF detached|PDF original (opens a shareable|toolbar shares|works through|preserves its full|shared links)' --timeout 60000
 done
+```
+
+### Screen remote and kiosk shortcuts (January 2, 2027)
+
+The screen and its remote have independent histories. On `#/remote`, Back
+and Forward traverse the kiosk. The phone stays in tap or scroll mode.
+Home and Afterglow use the kiosk's loopback dashboard address. The stream
+supplies the current location. Only an HTTP loopback dashboard root with
+a route and no credentials or query can supply its origin. Until that state
+is available, the serving machine supplies the port, with 4777 as the
+default. The two shortcuts always construct their own destination.
+
+Repeated taps on the same shortcut leave one history entry. The kiosk
+also changes just the fragment for controller Home and Controls. Keyboard
+events on the focused Screen remote or Cloud canvas reach the remote
+session, including Backspace, Escape and arrow keys. When focus leaves
+the canvas the dashboard handles its own keys again.
+
+The browser check uses two isolated Chromium contexts on separate
+loopback origins. It sends commands through the kiosk's CDP stream handler
+to the fixture dashboard, verifies the Afterglow frame survives and checks
+that Escape closes a temporary dialog. No physical screen, controller or
+media service is involved. Run from a built checkout.
+
+```sh
+bun test tests/{screen-remote-navigation,kiosk,tv-browser}.test.ts --timeout 90000
+bun test tests/{afterglow-navigation,navigation-browser}.test.ts -t 'Screen remote shortcuts|Cloud browser keyboard|controller Back' --timeout 90000
 ```

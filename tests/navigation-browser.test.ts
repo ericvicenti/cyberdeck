@@ -200,7 +200,15 @@ for (const legacy of [false, true]) test("controller Back follows browser histor
   await page.waitForURL(filtered);
   await page.goForward();
   await page.waitForURL(other);
+  await page.reload();
+  await title("~ · Files · Peer B · Cyberdeck");
+  await back();
+  await page.waitForURL(filtered);
+  await title("alpha · /home/test · Files · Peer A · Cyberdeck");
+  await page.goForward();
+  await page.waitForURL(other);
   await page.goBack();
+  await page.waitForURL(filtered);
   await back();
   await page.waitForURL(initial);
   expect(await page.evaluate(() => history.length)).toBe(before + 2);
@@ -2298,4 +2306,22 @@ test("Storage applies delayed login failures to the current volume only while it
     await title(leave ? "Controls · Cyberdeck" : "Locked · Cyberdeck");
     expect(await hash()).toBe(next);
   }
+});
+
+test("Cloud browser keyboard navigation stays on the selected session while its canvas has focus", async () => {
+  await go("cloud?url=" + encodeURIComponent("https://remote.example/one"));
+  await title("Remote One · Cloud · Cyberdeck");
+  const address = page.url(), count = await page.evaluate(() => history.length);
+  const start = browserMessages.length;
+  const canvas = page.locator("canvas").filter({visible:true});
+  await canvas.focus();
+  for (const key of ["ArrowLeft", "Backspace", "Escape"]) await page.keyboard.press(key);
+  await settle();
+  expect(page.url()).toBe(address);
+  expect(await page.evaluate(() => history.length)).toBe(count);
+  expect(browserMessages.slice(start).filter(m => m.t === "key").map(m => [m.type,m.key])).toEqual([
+    ["keyDown","ArrowLeft"], ["keyUp","ArrowLeft"], ["keyDown","Backspace"],
+    ["keyUp","Backspace"], ["keyDown","Escape"], ["keyUp","Escape"],
+  ]);
+  await title("Remote One · Cloud · Cyberdeck");
 });

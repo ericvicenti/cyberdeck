@@ -283,3 +283,26 @@ test("the loopback kiosk pairs iPads to its fleet address, never to their own lo
     await page.evaluate(() => window.__cyberdeckInputBridge!("pairingOrigin")),
   ).toBe("https://enuc.example.test");
 });
+
+test("repeated kiosk Home and Controls presses keep one entry and the same document", async () => {
+  const start = `http://127.0.0.1:${server.port}/#/applications?app=fixture`;
+  await page.goto(start);
+  const count = await page.evaluate(() => {
+    document.body.dataset.session = "retained";
+    return history.length;
+  });
+  const press = (button: "home" | "controls") => page.evaluate(button => window.__cyberdeckInputBridge!(button), button);
+  await press("home");
+  await press("home");
+  await press("controls");
+  await press("controls");
+  expect(new URL(page.url()).hash).toBe("#/controls");
+  expect(await page.evaluate(() => history.length)).toBe(count + 2);
+  await page.goBack();
+  expect(new URL(page.url()).hash).toBe("#/fleet");
+  await page.goBack();
+  expect(page.url()).toBe(start);
+  await page.goForward();
+  expect(new URL(page.url()).hash).toBe("#/fleet");
+  expect(await page.locator("body").getAttribute("data-session")).toBe("retained");
+});

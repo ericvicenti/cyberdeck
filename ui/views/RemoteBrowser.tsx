@@ -176,6 +176,7 @@ export function RemoteBrowser({ profile, node = "", url, onState, className = ""
       <div ref={wrapRef} className="relative w-full overflow-hidden rounded border border-zinc-800 bg-black" style={{ boxShadow: focused ? "0 0 0 1px rgba(34,211,238,.6), 0 0 12px rgba(34,211,238,.25)" : undefined }}>
         <canvas
           ref={canvasRef}
+          data-remote-keyboard
           tabIndex={0}
           width={1280}
           height={832}
