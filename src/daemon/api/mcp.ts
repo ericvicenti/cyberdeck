@@ -122,13 +122,16 @@ async function sshAnswers(alias: string, timeoutMs = 7000): Promise<boolean> {
   sshSeenCache.set(alias, { ok, at: Date.now() });
   return ok;
 }
+/** An ssh that got as far as a host-key or auth refusal reached a running machine (clipper lacks afterglow's host key, say). */
+export const sshRefusedButUp = (stderr: string): boolean =>
+  /Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED|Permission denied \(|Too many authentication failures/i.test(stderr);
 async function sshProbe(alias: string, timeoutMs: number): Promise<boolean> {
   try {
-    const p = Bun.spawn([process.env.CYBERDECK_SSH || "ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", alias, "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env });
+    const p = Bun.spawn([process.env.CYBERDECK_SSH || "ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", alias, "true"], { stdin: "ignore", stdout: "ignore", stderr: "pipe", env: process.env });
     const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeoutMs);
-    const code = await p.exited;
+    const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()]);
     clearTimeout(timer);
-    return code === 0;
+    return code === 0 || sshRefusedButUp(err);
   } catch {
     return false;
   }

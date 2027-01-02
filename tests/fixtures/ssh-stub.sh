@@ -2,7 +2,9 @@
 # Stand-in for ssh in the service-control tests: records argv and the script it was handed,
 # answers state checks with "active" and everything else with a canned log line.
 # SSH_STUB_DOWN="a,b" makes those aliases unreachable (exit 255, like a connect timeout).
+# SSH_STUB_HOSTKEY="a" answers like a running machine whose host key is not known here.
 for a in "$@"; do case ",${SSH_STUB_DOWN:-}," in *",$a,"*) exit 255 ;; esac; done
+for a in "$@"; do case ",${SSH_STUB_HOSTKEY:-}," in *",$a,"*) echo "Host key verification failed." >&2; exit 255 ;; esac; done
 script=$(cat)
 printf '%s\n--\n%s\n==\n' "$*" "$script" >> "${SSH_STUB_LOG:-/dev/null}"
 case "$script" in
