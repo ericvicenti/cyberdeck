@@ -21,7 +21,7 @@ import type { RepoRow } from "../db";
 import type { NodeStatus } from "../status";
 import type { Control, ServiceProbe } from "./control";
 import { peerFetch, type NodeRow } from "./fleet";
-import { withPeerLiveness, type PeerSeen } from "../../shared/liveness";
+import { hostsSentence, withPeerLiveness, type PeerSeen } from "../../shared/liveness";
 import { runScan, isScanRunning } from "../indexer/scan";
 import { resolveService, serviceLogs, restartService, restartBudget, type ManifestHost, type ServiceTarget } from "../servicectl";
 import { matchRepo, repoDetail, type RepoDetail } from "../repodetail";
@@ -113,6 +113,19 @@ function spoken(brief: string, full: unknown, wantBrief: boolean, summary: Recor
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Does `alias` answer `ssh … true` within a few seconds (BatchMode: a key, never a prompt)? */
+async function sshAnswers(alias: string, timeoutMs = 7000): Promise<boolean> {
+  try {
+    const p = Bun.spawn([process.env.CYBERDECK_SSH || "ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes", alias, "true"], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env });
+    const timer = setTimeout(() => { try { p.kill("SIGKILL"); } catch {} }, timeoutMs);
+    const code = await p.exited;
+    clearTimeout(timer);
+    return code === 0;
+  } catch {
+    return false;
+  }
+}
+
 const listOf = (items: string[], max = 5) => (items.length <= max ? items.join(", ") : `${items.slice(0, max).join(", ")} and ${items.length - max} more`);
 const clip = (s: string, max = 140) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > max ? `${t.slice(0, max - 3)}...` : t; };
 /** Markdown bold/links/code stripped, for reading an entry aloud. */
@@ -159,7 +172,7 @@ export function buildMcpServer(db: Database, cfg: CyberdeckConfig, control: Cont
 
   server.tool(
     "fleet_status",
-    "Every host in the Deck manifest (laptops, servers, phone) with whether it is online (on the tailnet, or answering Cyberdeck over Probe: `reach: \"cyberdeck\"`), plus the Deck repo's sync state and how many handoff entries are open.",
+    "Every host in the Deck manifest (laptops, servers, phone) with whether it is online (on the tailnet, answering Cyberdeck over Probe: `reach: \"cyberdeck\"`, or answering plain ssh: `reach: \"ssh\"`; a phone is not checked from here), plus the Deck repo's sync state and how many handoff entries are open.",
     { brief: BRIEF },
     async ({ brief }) => {
       const blocked = needDeck(); if (blocked) return blocked;
@@ -178,18 +191,28 @@ export function buildMcpServer(db: Database, cfg: CyberdeckConfig, control: Cont
           return { name: n.name, online: false, transport };
         }
       }));
-      const hosts = withPeerLiveness(st.hosts ?? [], seen);
-      const viaCyberdeck = hosts.filter((h) => h.reach === "cyberdeck").map((h) => h.name);
-      const up = hosts.filter((h) => h.online === true).map((h) => h.name);
-      const down = hosts.filter((h) => h.online === false).map((h) => h.name);
-      const unknown = hosts.filter((h) => h.online !== true && h.online !== false).map((h) => h.name);
+      const peered = withPeerLiveness(st.hosts ?? [], seen);
+      // Servers with no paired node and no tailnet name (agentic, afterglow) answer plain ssh; ask them
+      // the cheapest question there is instead of calling them "unknown". Phones and alias-less hosts stay unchecked.
+      const sshSeen = new Map(await Promise.all(peered
+        .filter((h) => h.online !== true && h.ssh && h.kind !== "phone" && h.name.toLowerCase() !== cfg.nodeName.toLowerCase())
+        .map(async (h) => [h.name, await sshAnswers(h.ssh!)] as const)));
+      const hosts = peered.map((h) => {
+        const ok = sshSeen.get(h.name);
+        if (ok === undefined) return h;
+        return ok ? { ...h, online: true, reach: "ssh" as const } : { ...h, online: false };
+      });
+      const said = hostsSentence(hosts);
+      const viaCyberdeck = said.viaCyberdeck;
+      const up = said.up;
+      const down = said.down;
       const repo = st.repo;
       const sentence =
-        `${up.length} of ${plural(hosts.length, "host")} online${down.length ? `, ${listOf(down)} offline` : ""}${unknown.length ? `, ${listOf(unknown)} unknown` : ""}` +
+        said.sentence +
         (repo ? `; the Deck repo is on ${repo.branch}${repo.dirty ? ` with ${plural(repo.dirty, "dirty file")}` : ""}${repo.behind ? `, ${repo.behind} behind` : ""}${repo.ahead ? `, ${repo.ahead} unpushed` : ""}` : "") +
         `; ${plural(st.handoffOpen ?? 0, "handoff entry", "handoff entries")} open.` +
         (viaCyberdeck.length ? ` (${listOf(viaCyberdeck)} ${viaCyberdeck.length === 1 ? "is" : "are"} off the tailnet but answered Cyberdeck.)` : "");
-      return spoken(sentence, { ...st, hosts }, brief, { hostsOnline: up.length, hostsTotal: hosts.length, offline: down, handoffOpen: st.handoffOpen ?? 0 });
+      return spoken(sentence, { ...st, hosts }, brief, { hostsOnline: up.length, hostsTotal: up.length + down.length, offline: down, unchecked: said.unchecked, viaSsh: said.viaSsh, handoffOpen: st.handoffOpen ?? 0 });
     }
   );
 
@@ -1016,7 +1039,7 @@ async function localRepoDetail(db: Database, repo: string): Promise<RepoDetail |
   }
 }
 
-type DeckStatus = { host?: string; hosts?: { name: string; online?: boolean | null }[]; repo?: { branch: string; dirty: number; ahead: number; behind: number }; handoffOpen?: number };
+type DeckStatus = { host?: string; hosts?: { name: string; kind?: string | null; ssh?: string | null; online?: boolean | null }[]; repo?: { branch: string; dirty: number; ahead: number; behind: number }; handoffOpen?: number };
 type DeckProject = { slug: string; name: string; status?: string; depth?: number };
 
 export type DeckSession = { host: string; tool: "cc" | "cx"; id: string; title: string; cwd: string; branch?: string; project?: string; started: string; updated: string; file: string };

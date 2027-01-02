@@ -1,6 +1,8 @@
 #!/bin/bash
 # Stand-in for ssh in the service-control tests: records argv and the script it was handed,
 # answers state checks with "active" and everything else with a canned log line.
+# SSH_STUB_DOWN="a,b" makes those aliases unreachable (exit 255, like a connect timeout).
+for a in "$@"; do case ",${SSH_STUB_DOWN:-}," in *",$a,"*) exit 255 ;; esac; done
 script=$(cat)
 printf '%s\n--\n%s\n==\n' "$*" "$script" >> "${SSH_STUB_LOG:-/dev/null}"
 case "$script" in

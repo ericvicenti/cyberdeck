@@ -500,19 +500,21 @@ describe("mcp brief mode", () => {
 
   test("fleet_status counts a host the tailnet calls offline as online when its paired node answers Cyberdeck", async () => {
     process.env.DECK_STUB_OFF_TAILNET = "bare,ghost";
+    process.env.SSH_STUB_DOWN = "ghost";
     const own = startTestServer(testConfig({ fleetDir: FLEET_STUB, nodeName: "test-node" }));
     own.db.query("INSERT INTO nodes (id, name, url, token, added_at) VALUES (?, ?, ?, ?, ?)").run("n-bare-l", "Bare", bare.base, TEST_TOKEN, Date.now());
     own.db.query("INSERT INTO nodes (id, name, url, token, added_at) VALUES (?, ?, ?, ?, ?)").run("n-ghost-l", "ghost", "http://127.0.0.1:9", "x", Date.now());
     const client = await connect(own.base);
     try {
       const fleet = await call(client, "fleet_status", { brief: true });
-      expect(sentence(fleet)).toBe("3 of 4 hosts online, ghost offline; the Deck repo is on main; 2 handoff entries open. (bare is off the tailnet but answered Cyberdeck.)");
+      expect(sentence(fleet)).toBe("3 of 4 machines up, ghost down (no answer over the tailnet, Cyberdeck or ssh); the Deck repo is on main; 2 handoff entries open. (bare is off the tailnet but answered Cyberdeck.)");
       expect((fleet.structuredContent as any)).toMatchObject({ hostsOnline: 3, offline: ["ghost"] });
       const full = parsed(await call(client, "fleet_status"));
       expect(full.hosts.find((h: any) => h.name === "bare")).toMatchObject({ online: true, reach: "cyberdeck", transport: "http" });
       expect(full.hosts.find((h: any) => h.name === "ghost")).toMatchObject({ online: false });
     } finally {
       delete process.env.DECK_STUB_OFF_TAILNET;
+      delete process.env.SSH_STUB_DOWN;
       await client.close();
       own.stop();
     }
@@ -524,7 +526,7 @@ describe("mcp brief mode", () => {
     // Reads this checkout's real git state, so a branch ahead of origin is a legitimate answer too.
     expect(sentence(await call(client, "deploy", { brief: true }))).toMatch(/^(All 1 machine up to date|test-node (has \d+ commits? not on origin|diverged|\(\d+ behind\))|1 node unreachable)/);
     const fleet = await call(client, "fleet_status", { brief: true });
-    expect(sentence(fleet)).toContain("2 of 2 hosts online");
+    expect(sentence(fleet)).toContain("All 2 machines up");
     expect((fleet.structuredContent as any).hostsOnline).toBe(2);
     expect(sentence(await call(client, "hosts", { brief: true }))).toBe("The fleet manifest lists 3 hosts: test-node (laptop), other (server), phone (phone).");
     expect(sentence(await call(client, "projects", { brief: true }))).toBe("1 project, 1 active: Demo.");
